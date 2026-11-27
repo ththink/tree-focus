@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Focus Tree 설정</title><link rel="stylesheet" href="ui.css">
+<style>main{max-width:760px;margin:24px auto;padding:0 16px}.goal{display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}@media(max-width:600px){.grid{grid-template-columns:1fr}}</style></head>
+<body><main>
+  <h1>🌳 Focus Tree 설정</h1>
+
+  <section class="card" id="cfgCard">
+    <h2>1. Supabase 연결</h2>
+    <p class="muted">Supabase 대시보드 → Project Settings → API 에서 복사</p>
+    <label>Project URL</label><input id="url" placeholder="https://xxxx.supabase.co">
+    <label>anon public key</label><input id="key">
+    <p><button id="saveCfg">저장</button> <span id="cfgMsg" class="muted"></span></p>
+  </section>
+
+  <section class="card">
+    <h2>2. 계정</h2>
+    <div id="loggedOut">
+      <div class="grid"><div><label>이메일</label><input id="email" type="email"></div>
+      <div><label>비밀번호</label><input id="pw" type="password"></div></div>
+      <p><button class="pri" id="signin">로그인</button> <button id="signup">회원가입</button> <span id="authMsg"></span></p>
+    </div>
+    <div id="loggedIn" hidden><p><b id="who"></b> 로 로그인됨 <button id="signout">로그아웃</button></p></div>
+  </section>
+
+  <section class="card">
+    <h2>3. 목표</h2>
+    <div id="goals"></div>
+    <div class="grid" style="grid-template-columns:2fr 1fr 1fr">
+      <div><label>목표</label><input id="gTitle" placeholder="예: 정보처리기사 합격"></div>
+      <div><label>기한</label><input id="gDue" type="date"></div>
+      <div><label>나무 완성 시간(h)</label><input id="gHours" type="number" value="50" min="1"></div>
+    </div>
+    <p><button class="pri" id="addGoal">목표 추가</button> <span id="goalMsg"></span></p>
+  </section>
+
+  <section class="card">
+    <h2>4. 사이트 · 앱</h2>
+    <p class="muted">한 줄에 하나씩. 도메인은 하위 도메인까지 포함 (youtube.com → m.youtube.com 도 해당)</p>
+    <div class="grid">
+      <div><label>🚫 차단 사이트 (10문항 문턱)</label><textarea id="blocked" rows="6"></textarea></div>
+      <div><label>✅ 업무 허용 사이트</label><textarea id="allowed" rows="6"></textarea></div>
+    </div>
+    <label>✅ 업무 허용 Windows 앱 (프로세스명, 데스크톱 앱에서 사용)</label>
+    <textarea id="apps" rows="4" placeholder="notion.exe"></textarea>
+    <label>입장 허용 시간 선택지 (분, 쉼표 구분)</label><input id="passMin">
+  </section>
+
+  <section class="card">
+    <h2>5. 문턱 질문 10개</h2>
+    <p class="muted">비워두면 기본 질문을 사용합니다.</p>
+    <div id="qs"></div>
+    <button id="resetQ">기본 질문으로 되돌리기</button>
+  </section>
+
+  <p><button class="pri" id="saveAll">사이트·앱·질문 저장</button> <span id="saveMsg"></span></p>
+</main><script type="module" src="options.js"></script></body></html>

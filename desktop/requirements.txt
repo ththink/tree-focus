@@ -1,0 +1,4 @@
+requests>=2.31
+psutil>=5.9
+pywin32>=306
+pyinstaller>=6.0

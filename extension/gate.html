@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>잠깐, 멈춤</title><link rel="stylesheet" href="ui.css">
+<style>
+ main{max-width:640px;margin:40px auto;padding:0 16px}
+ .tree{width:140px;margin:0 auto}
+ .center{text-align:center}
+ .q{font-size:18px;font-weight:600;margin:8px 0 12px}
+ .durs button{flex:1;padding:14px}
+ .durs button.sel{outline:2px solid var(--pri)}
+</style></head>
+<body><main>
+  <div class="center">
+    <div class="tree" id="tree"></div>
+    <h2>잠깐, 멈춤 ✋</h2>
+    <p class="muted"><b id="site"></b> 에 들어가기 전에 10가지 질문에 답해주세요.<br><span id="goal"></span></p>
+  </div>
+  <div class="card" id="qcard">
+    <div class="row"><span class="muted" id="step"></span><div class="bar" style="flex:1"><i id="prog"></i></div></div>
+    <div class="q" id="question"></div>
+    <textarea id="answer" placeholder="생각하며 직접 입력하세요 (붙여넣기 불가)"></textarea>
+    <p class="muted" id="hint"></p>
+    <div class="row" style="justify-content:space-between">
+      <button id="leave">그만두고 업무로 돌아가기</button>
+      <div class="row"><button id="prev">이전</button><button class="pri" id="next">다음</button></div>
+    </div>
+  </div>
+  <div class="card" id="dcard" hidden>
+    <h3>얼마나 머물 건가요?</h3>
+    <p class="muted">시간이 끝나면 자동으로 다시 차단됩니다.</p>
+    <div class="row durs" id="durs"></div>
+    <div class="row" style="justify-content:space-between;margin-top:16px">
+      <button id="leave2">들어가지 않을래요</button>
+      <button class="pri" id="enter" disabled>입장</button>
+    </div>
+  </div>
+</main><script type="module" src="gate.js"></script></body></html>
