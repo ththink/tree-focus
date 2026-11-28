@@ -10,6 +10,7 @@ $('site').textContent = host || '차단된 사이트';
 const send = (m) => new Promise((res) => chrome.runtime.sendMessage(m, res));
 const st = (await send({ type: 'getState' }))?.data || {};
 const Q = questionsOf(st.settings || {});
+$('sessNote').hidden = !st.session?.active;
 const answers = Array(Q.length).fill('');
 let i = 0, minutes = null;
 

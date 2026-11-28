@@ -14,7 +14,7 @@
 </style></head>
 <body><div class="box">
   <h1>🌱 집중 세션 중입니다</h1>
-  <p><b id="proc"></b> 은(는) 이번 세션 허용 앱이 아닙니다.</p>
+  <p id="why"><b id="proc"></b> 은(는) 이번 세션 허용 앱이 아닙니다.</p>
   <p id="title" style="font-size:14px"></p>
   <p id="goal"></p>
   <p class="pen">🥀 이 화면에 머무는 1분마다 나무 건강 -5 · 세션 포기 -10</p>
@@ -35,7 +35,16 @@
   window.refresh = async () => {
     if (!api) return;
     const o = await api.overlay_info();
-    $('proc').textContent = o.proc || '이 앱';
+    if (o.reason === 'unmonitored') {
+      $('why').innerHTML = '';
+      const b = document.createElement('b'); b.textContent = o.proc;
+      $('why').append(b, ' 에는 Focus Tree 확장이 연결되어 있지 않아 어떤 사이트인지 알 수 없습니다. 확장을 설치·켜거나, 이 브라우저 전체를 업무용으로 허용하세요.');
+      $('allow').textContent = '이 브라우저 전체를 업무용으로 허용';
+    } else {
+      $('why').innerHTML = '<b id="proc"></b> 은(는) 이번 세션 허용 앱이 아닙니다.';
+      $('proc').textContent = o.proc || '이 앱';
+      $('allow').textContent = '이 앱은 업무용 (허용 목록 추가)';
+    }
     $('title').textContent = o.title ? `(${o.title.slice(0, 70)})` : '';
     $('goal').textContent = o.goal ? `🎯 ${o.goal}` : '';
     $('btns').hidden = false; $('confirm').hidden = true;

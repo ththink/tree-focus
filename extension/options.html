@@ -2,7 +2,11 @@
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Focus Tree 설정</title><link rel="stylesheet" href="ui.css">
 <style>main{max-width:760px;margin:24px auto;padding:0 16px}.goal{display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}
-.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}@media(max-width:600px){.grid{grid-template-columns:1fr}}</style></head>
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.srow{display:grid;grid-template-columns:52px minmax(0,1fr) 64px 92px;gap:8px;align-items:center;font-size:13px;padding:3px 0}
+.srow .bar{height:12px}.srow .n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.srow .ev{color:var(--muted);white-space:nowrap}
+@media(max-width:600px){.srow{grid-template-columns:44px minmax(0,1fr) 56px}.srow .ev{display:none}}@media(max-width:600px){.grid{grid-template-columns:1fr}}</style></head>
 <body><main>
   <h1>🌳 Focus Tree 설정</h1>
 
@@ -33,6 +37,12 @@
       <div><label>나무 완성 시간(h)</label><input id="gHours" type="number" value="50" min="1"></div>
     </div>
     <p><button class="pri" id="addGoal">목표 추가</button> <span id="goalMsg"></span></p>
+  </section>
+
+  <section class="card">
+    <h2>최근 7일</h2>
+    <p class="muted" id="statSum"></p>
+    <div id="stats" class="stats"><p class="muted">로그인하면 기록이 표시됩니다.</p></div>
   </section>
 
   <section class="card">

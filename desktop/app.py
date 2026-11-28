@@ -3,9 +3,15 @@
 화면은 web/ 의 HTML이고, 나무는 크롬 확장과 같은 extension/lib/tree.js 로 그립니다 (코드 하나).
 - 집중 세션 중 '허용 앱' 외 프로그램이 앞에 오면 즉시 전체화면 경고
 - 허용 앱 사용 시간을 1분 단위로 기록 (그 1분의 절반 이상이 업무일 때) → 잎 1장 = 10분
-- 브라우저(Chrome/Edge/Whale) 안은 크롬 확장이 판정
+- 브라우저 안은 크롬 확장이 판정. 확장이 127.0.0.1:47615 로 '살아 있음'을 알려주며,
+  확장이 연결되지 않은 브라우저를 세션 중에 쓰면 그 자체를 이탈로 경고 (감시 우회 방지)
+- 3분 이상 입력이 없으면 자리 비움 → 집중으로 세지 않음
+- 보내지 못한 기록은 %APPDATA%\\FocusTree\\outbox.json 에 보관했다가 재전송
+- 경고창은 연결된 모든 모니터에 표시
 """
+import ctypes
 import datetime as dt
+import json
 import os
 import queue
 import shutil
@@ -13,10 +19,13 @@ import sys
 import threading
 import time
 
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
 import psutil
+import requests
 import webview
 
-from supa import Supa
+from supa import CONFIG_DIR, Supa
 
 try:
     import win32api
@@ -28,7 +37,12 @@ except ImportError:  # 개발용(비 Windows): 감지 기능 없이 화면만 �
     IS_WIN = False
 
 APP_NAME = "Focus Tree"
-BROWSERS = {"chrome.exe", "msedge.exe", "whale.exe"}
+BROWSERS = {"chrome.exe", "msedge.exe", "whale.exe", "brave.exe", "opera.exe", "vivaldi.exe", "firefox.exe"}
+BRIDGE_PORT = 47615
+HB_FRESH = 80      # 이 시간 안에 확장 신호가 있으면 그 브라우저는 확장이 감시 중
+BROWSER_GRACE = 8  # 브라우저를 막 켰을 때 확장 신호를 기다리는 시간
+IDLE_SEC = 180
+OUTBOX_PATH = os.path.join(CONFIG_DIR, "outbox.json")
 NEUTRAL = {"explorer.exe", "searchhost.exe", "searchapp.exe", "startmenuexperiencehost.exe",
            "shellexperiencehost.exe", "lockapp.exe", "applicationframehost.exe", "textinputhost.exe",
            "taskmgr.exe", "systemsettings.exe"}
@@ -78,10 +92,56 @@ def foreground():
         return hwnd, "", ""
 
 
-def classify(proc, allowed_apps):
-    if not proc or proc == "__self__" or proc in NEUTRAL or proc in BROWSERS:
+def classify(proc, allowed_apps, browser_alive=lambda p: False):
+    """'work' | 'distract' | 'neutral' | 'unmonitored'(확장이 연결 안 된 브라우저)"""
+    if not proc or proc == "__self__" or proc in NEUTRAL:
         return "neutral"
-    return "work" if proc in {a.lower() for a in allowed_apps} else "distract"
+    allowed = {a.lower() for a in allowed_apps}
+    if proc in BROWSERS:
+        if browser_alive(proc):
+            return "neutral"  # 확장이 판정
+        return "work" if proc in allowed else "unmonitored"
+    return "work" if proc in allowed else "distract"
+
+
+def idle_seconds():
+    if not IS_WIN:
+        return 0
+    return ((win32api.GetTickCount() - win32api.GetLastInputInfo()) & 0xFFFFFFFF) / 1000
+
+
+def monitor_rects():
+    """모든 모니터의 (x, y, w, h). 실패하면 [None] (= 주 모니터 전체화면)"""
+    if IS_WIN:
+        try:
+            rects = []
+            for hmon, _, _ in win32api.EnumDisplayMonitors():
+                l, t, r, b = win32api.GetMonitorInfo(hmon)["Monitor"]
+                rects.append((l, t, r - l, b - t))
+            if rects:
+                return rects
+        except Exception:
+            pass
+    return [None]
+
+
+def proc_for_client_port(port):
+    """로컬 연결의 상대 포트로 어느 브라우저가 보냈는지 확인"""
+    try:
+        for c in psutil.net_connections(kind="tcp"):
+            if c.pid and c.laddr and c.laddr.port == port and c.raddr and c.raddr.port == BRIDGE_PORT:
+                return psutil.Process(c.pid).name().lower()
+    except Exception:
+        pass
+    return None
+
+
+def proc_from_user_agent(ua):
+    ua = ua or ""
+    for mark, exe in (("Edg/", "msedge.exe"), ("Whale/", "whale.exe"), ("OPR/", "opera.exe"), ("Vivaldi", "vivaldi.exe")):
+        if mark in ua:
+            return exe
+    return "chrome.exe"
 
 
 def visible_processes():
@@ -111,6 +171,12 @@ class Sync(threading.Thread):
         self.view_goal = None
         self.state = dict(settings=dict(DEFAULT_SETTINGS), goals=[], goal=None,
                           session=dict(active=False, goal_id=None), minutes=dict(total=0, today=0), error=None)
+        self.outbox = []
+        try:
+            with open(OUTBOX_PATH, encoding="utf-8") as f:
+                self.outbox = json.load(f)
+        except Exception:
+            pass
 
     def get(self):
         with self.lock:
@@ -126,6 +192,7 @@ class Sync(threading.Thread):
             try:
                 while not self.q.empty():
                     self.q.get_nowait()()
+                self.flush()
                 if time.time() - last > POLL_SEC or self.wake.is_set():
                     self.wake.clear()
                     self.pull()
@@ -175,12 +242,46 @@ class Sync(threading.Thread):
         self.put(lambda: self.supa.rest("focus_state", "POST", {**body, "updated_at": now_iso()},
                                         prefer="resolution=merge-duplicates"))
 
+    # --- 보내기 대기열: 오프라인이어도 기록 유실 없음 ---
+    def _enqueue(self, path, body, prefer=None):
+        with self.lock:
+            self.outbox.append(dict(path=path, body=body, prefer=prefer, at=time.time()))
+            self.outbox = self.outbox[-2000:]
+            self._save_outbox()
+        self.wake.set()
+
+    def _save_outbox(self):
+        try:
+            os.makedirs(CONFIG_DIR, exist_ok=True)
+            with open(OUTBOX_PATH, "w", encoding="utf-8") as f:
+                json.dump(self.outbox, f)
+        except Exception:
+            pass
+
+    def flush(self):
+        while True:
+            with self.lock:
+                if not self.outbox:
+                    return
+                it = self.outbox[0]
+            if time.time() - it["at"] < 6 * 86400:  # 6일 지난 건 서버도 안 받음
+                try:
+                    if self.supa.rest(it["path"], "POST", it["body"], prefer=it.get("prefer")) is None:
+                        return  # 로그아웃 상태 → 보관
+                except requests.HTTPError as e:
+                    if not (e.response is not None and 400 <= e.response.status_code < 500):
+                        raise  # 서버 오류 → 나중에
+                    # 4xx: 서버가 거부한 기록은 버림
+            with self.lock:
+                if self.outbox and self.outbox[0] is it:
+                    self.outbox.pop(0)
+                    self._save_outbox()
+
     def log_minute(self, minute_iso, goal_id):
-        self.put(lambda: self.supa.rest("focus_minutes", "POST", dict(minute=minute_iso, goal_id=goal_id, source="desktop"),
-                                        prefer="resolution=ignore-duplicates"))
+        self._enqueue("focus_minutes", dict(minute=minute_iso, goal_id=goal_id, source="desktop"), "resolution=ignore-duplicates")
 
     def log_distraction(self, proc):
-        self.put(lambda: self.supa.rest("distraction_events", "POST", dict(source="desktop", target=proc)))
+        self._enqueue("distraction_events", dict(source="desktop", target=proc))
 
     def set_allowed_apps(self, apps):
         with self.lock:
@@ -201,7 +302,8 @@ class Monitor(threading.Thread):
         self.minute_key = None
         self.samples = [0, 0, None]  # [업무, 전체(중립 제외), goal_id]
         self.last_distract_log = 0
-        self.offender = dict(proc="", title="", hwnd=None)
+        self.offender = dict(proc="", title="", hwnd=None, reason="")
+        self.unmon_since = {}
 
     def run(self):
         while True:
@@ -222,15 +324,23 @@ class Monitor(threading.Thread):
             app.notify(f"🌳 {sess.get('duration_min')}분 세션 완주! 나무 건강 +10")
             active = False
         hwnd, proc, title = foreground()
-        kind = classify(proc, st["settings"]["allowed_apps"])
-        if active and kind == "distract":
-            self.offender = dict(proc=proc, title=title, hwnd=hwnd)
+        kind = classify(proc, st["settings"]["allowed_apps"], app.bridge.alive)
+        now = time.time()
+        if kind == "unmonitored":  # 브라우저를 막 켰다면 확장 신호를 잠깐 기다림
+            if now - self.unmon_since.setdefault(proc, now) < BROWSER_GRACE:
+                kind = "neutral"
+        else:
+            self.unmon_since.pop(proc, None)
+        if active and kind in ("distract", "unmonitored"):
+            self.offender = dict(proc=proc, title=title, hwnd=hwnd, reason=kind)
             app.show_overlay()
             if time.time() - self.last_distract_log >= 59:  # 1분에 1회 = 건강 -5/분
                 self.last_distract_log = time.time()
                 sync.log_distraction(proc)
-        elif not active or kind == "work":
+        elif not active or kind == "work" or (kind == "neutral" and proc in BROWSERS):
             app.hide_overlay()
+        if kind == "work" and idle_seconds() > IDLE_SEC:
+            kind = "neutral"  # 자리 비움: 집중으로 세지 않음
         # 1분 집계
         key = int(time.time() // 60)
         if key != self.minute_key:
@@ -254,7 +364,8 @@ class Api:
         s = self._app.supa
         return dict(st, logged_in=s.logged_in, email=s.cfg.get("email"), url=s.cfg.get("url", ""),
                     key=s.cfg.get("key", ""), autostart=autostart_enabled(), platform_ok=IS_WIN,
-                    notice=self._app.pop_notice())
+                    notice=self._app.pop_notice(), browsers=self._app.bridge.connected(),
+                    pending=len(self._app.sync.outbox), monitors=len(self._app.overlays))
 
     def select_goal(self, goal_id):
         self._app.sync.view_goal = goal_id
@@ -307,7 +418,7 @@ class Api:
     def overlay_info(self):
         o = self._app.monitor.offender
         g = self._app.sync.get().get("goal") or {}
-        return dict(proc=o["proc"], title=o["title"], goal=g.get("title", ""))
+        return dict(proc=o["proc"], title=o["title"], goal=g.get("title", ""), reason=o.get("reason", ""))
 
     def overlay_back(self):
         hwnd = self._app.monitor.offender.get("hwnd")
@@ -362,19 +473,85 @@ def set_autostart(on):
                 pass
 
 
+# ---------------- 확장 ↔ PC 앱 로컬 연결 ----------------
+class Bridge:
+    def __init__(self, app):
+        self.app = app
+        self.beats = {}  # 브라우저 exe → 마지막 신호 시각
+        self.server = None
+
+    def alive(self, proc):
+        return time.time() - self.beats.get(proc, 0) < HB_FRESH
+
+    def connected(self):
+        return sorted(p for p in self.beats if self.alive(p))
+
+    def session_rev(self):
+        s = self.app.sync.get()["session"]
+        return f"{bool(s.get('active'))}|{s.get('started_at') or ''}"
+
+    def start(self):
+        bridge = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def _origin_ok(self):
+                o = self.headers.get("Origin", "")
+                return o.startswith(("chrome-extension://", "extension://"))  # 웹페이지는 위조 불가
+
+            def _send(self, code, body=None):
+                self.send_response(code)
+                if self._origin_ok():
+                    self.send_header("Access-Control-Allow-Origin", self.headers.get("Origin"))
+                    self.send_header("Access-Control-Allow-Headers", "Content-Type")
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                if body is not None:
+                    self.wfile.write(json.dumps(body).encode())
+
+            def do_OPTIONS(self):
+                self._send(204 if self._origin_ok() else 403)
+
+            def do_POST(self):
+                if self.path != "/heartbeat" or not self._origin_ok():
+                    return self._send(403, {})
+                try:
+                    data = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length", 0)), 4096)) or b"{}")
+                except Exception:
+                    data = {}
+                proc = proc_for_client_port(self.client_address[1]) or proc_from_user_agent(self.headers.get("User-Agent"))
+                bridge.beats[proc] = time.time()
+                if bool(data.get("session_active")) != bool(bridge.app.sync.get()["session"].get("active")):
+                    bridge.app.sync.wake.set()  # 확장에서 세션이 바뀜 → 바로 다시 읽기
+                self._send(200, {"app": "focus-tree-desktop", "session_rev": bridge.session_rev()})
+
+            def log_message(self, *a):
+                pass
+
+        try:
+            self.server = ThreadingHTTPServer(("127.0.0.1", BRIDGE_PORT), Handler)
+        except OSError:
+            return False
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        return True
+
+
 # ---------------- 앱 ----------------
 class App:
     def __init__(self):
         self.supa = Supa()
         self.sync = Sync(self.supa)
         self.monitor = Monitor(self)
+        self.bridge = Bridge(self)
         self.api = Api(self)
         self._notice = None
         self._overlay_on = False
         self.main = webview.create_window(APP_NAME, url=os.path.join(WEB, "index.html"), js_api=self.api,
                                           width=400, height=780, min_size=(360, 640))
-        self.overlay = webview.create_window("집중 경고", url=os.path.join(WEB, "overlay.html"), js_api=self.api,
-                                             fullscreen=True, on_top=True, frameless=True, hidden=True)
+        self.overlays = []  # 모니터마다 하나
+        for r in monitor_rects():
+            geo = dict(fullscreen=True) if r is None else dict(x=r[0], y=r[1], width=r[2], height=r[3])
+            self.overlays.append(webview.create_window("집중 경고", url=os.path.join(WEB, "overlay.html"), js_api=self.api,
+                                                       on_top=True, frameless=True, hidden=True, resizable=False, **geo))
         self.main.events.closing += self.on_closing
 
     def on_closing(self):
@@ -382,22 +559,25 @@ class App:
         if self.sync.get()["session"].get("active"):
             self.main.minimize()
             return False
-        try:
-            self.overlay.destroy()  # 숨은 경고창까지 닫아야 프로그램이 종료됨
-        except Exception:
-            pass
+        for w in self.overlays:  # 숨은 경고창까지 닫아야 프로그램이 종료됨
+            try:
+                w.destroy()
+            except Exception:
+                pass
         return True
 
     def show_overlay(self):
         if not self._overlay_on:
             self._overlay_on = True
-            self.overlay.show()
-            self.overlay.evaluate_js("window.refresh && refresh()")
+            for w in self.overlays:
+                w.show()
+                w.evaluate_js("window.refresh && refresh()")
 
     def hide_overlay(self):
         if self._overlay_on:
             self._overlay_on = False
-            self.overlay.hide()
+            for w in self.overlays:
+                w.hide()
 
     def notify(self, text):
         self._notice = text
@@ -412,11 +592,23 @@ class App:
         return n
 
     def run(self):
+        if not self.bridge.start():  # 포트를 이미 쓰는 중 = 이미 실행 중
+            msg = "Focus Tree가 이미 실행 중입니다. (작업 표시줄을 확인하세요)"
+            if IS_WIN:
+                ctypes.windll.user32.MessageBoxW(0, msg, APP_NAME, 0x40)
+            else:
+                print(msg)
+            return
         self.sync.start()
         self.monitor.start()
         webview.start(http_server=True, private_mode=False)
 
 
 if __name__ == "__main__":
+    if IS_WIN:
+        try:  # 모니터 좌표를 실제 픽셀로 받기 위해 (경고창 위치)
+            ctypes.windll.shcore.SetProcessDpiAwareness(2)
+        except Exception:
+            pass
     share_web_assets()
     App().run()

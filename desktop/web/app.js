@@ -38,6 +38,9 @@ async function refresh() {
   $('todayChip').textContent = `오늘 새 잎 ${Math.floor(m.today / 10)}장`;
   $('nextChip').textContent = pr.done ? '완성!' : `다음 잎까지 ${pr.nextIn}분`;
   $('totalChip').textContent = `누적 ${fmt(m.total)}`;
+  const br = st.browsers || [];
+  $('extChip').textContent = (br.length ? `🧩 확장 연결: ${br.map((b) => b.replace('.exe', '')).join(', ')}` : '🧩 확장 연결 안 됨') + (st.pending ? ` · 전송 대기 ${st.pending}` : '');
+  $('extChip').title = br.length ? '이 브라우저들은 확장이 감시합니다' : '세션 중 확장이 없는 브라우저를 쓰면 경고가 뜹니다';
   $('health').textContent = `${hs.name} ${hs.h}`;
   $('healthBar').style.width = `${hs.h}%`; $('healthBar').style.background = hs.color;
 

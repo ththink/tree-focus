@@ -206,3 +206,79 @@ end $$;
 drop trigger if exists minute_guard on public.focus_minutes;
 create trigger minute_guard before insert on public.focus_minutes
   for each row execute function public.trg_minute_guard();
+
+-- =====================================================================
+-- v0.4: 세션 기록 + 오프라인 재전송 허용 + 7일 통계
+-- =====================================================================
+create table if not exists public.sessions (
+  id           bigint generated always as identity primary key,
+  user_id      uuid not null references auth.users on delete cascade,
+  goal_id      uuid references public.goals on delete cascade,
+  duration_min int not null,
+  started_at   timestamptz not null,
+  ends_at      timestamptz not null,
+  ended_at     timestamptz,
+  result       text            -- 'complete' | 'early_stop' (진행 중이면 null)
+);
+create index if not exists sessions_user_idx on public.sessions (user_id, started_at desc);
+alter table public.sessions enable row level security;
+drop policy if exists own_read on public.sessions;
+create policy own_read on public.sessions for select using (user_id = auth.uid());
+
+-- 세션 시작/종료 → 세션 기록 + 건강 (완주 +10 / 포기 -10)
+create or replace function public.trg_session_end() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if new.active and (tg_op = 'INSERT' or not old.active) then
+    insert into sessions (user_id, goal_id, duration_min, started_at, ends_at)
+    values (new.user_id, new.goal_id, new.duration_min, new.started_at, new.ends_at);
+  elsif tg_op = 'UPDATE' and old.active and not new.active then
+    update sessions set ended_at = now(),
+           result = case when now() < old.ends_at - interval '30 seconds' then 'early_stop' else 'complete' end
+     where user_id = old.user_id and ended_at is null;
+    if old.goal_id is not null and old.ends_at is not null then
+      if now() < old.ends_at - interval '30 seconds' then
+        perform _health(old.user_id, old.goal_id, -10, 'early_stop');
+      else
+        perform _health(old.user_id, old.goal_id, 10, 'session_complete');
+      end if;
+    end if;
+  end if;
+  return null;
+end $$;
+drop trigger if exists session_end_health on public.focus_state;
+create trigger session_end_health after insert or update on public.focus_state
+  for each row execute function public.trg_session_end();
+
+-- 집중 기록: 그 목표의 세션 시간 안에 있는 분만 인정 (최근 6일). 오프라인으로 늦게 도착해도 OK
+create or replace function public.trg_minute_guard() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  new.minute := date_trunc('minute', new.minute);
+  if new.minute > now() then return null; end if;
+  if not exists (select 1 from sessions s
+                 where s.user_id = new.user_id and s.goal_id = new.goal_id
+                   and s.started_at > now() - interval '6 days'
+                   and new.minute >= date_trunc('minute', s.started_at)
+                   and new.minute < coalesce(least(s.ended_at, s.ends_at), s.ends_at)) then
+    return null;
+  end if;
+  return new;
+end $$;
+
+-- 최근 N일 통계 (사용자 시간대 기준)
+create or replace function public.focus_stats(p_days int default 7, p_tz text default 'Asia/Seoul')
+returns table (day date, focus_min int, distractions int, completed int, given_up int)
+language sql stable security invoker set search_path = public as $$
+  with d as (
+    select generate_series((now() at time zone p_tz)::date - (least(greatest(p_days, 1), 90) - 1),
+                           (now() at time zone p_tz)::date, interval '1 day')::date as day
+  )
+  select d.day,
+    (select count(*) from focus_minutes m where m.user_id = auth.uid() and (m.minute at time zone p_tz)::date = d.day)::int,
+    (select count(*) from distraction_events e where e.user_id = auth.uid() and (e.created_at at time zone p_tz)::date = d.day)::int,
+    (select count(*) from sessions s where s.user_id = auth.uid() and s.result = 'complete' and (s.started_at at time zone p_tz)::date = d.day)::int,
+    (select count(*) from sessions s where s.user_id = auth.uid() and s.result = 'early_stop' and (s.started_at at time zone p_tz)::date = d.day)::int
+  from d order by d.day
+$$;
+grant execute on function public.focus_stats(int, text) to authenticated;

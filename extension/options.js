@@ -38,6 +38,20 @@ async function render() {
   }
 }
 
+async function renderStats() {
+  const r = await send({ type: 'stats', days: 7 });
+  if (!r?.ok || !r.data) return;
+  const rows = r.data, max = Math.max(60, ...rows.map((x) => x.focus_min));
+  const sum = (k) => rows.reduce((s, x) => s + x[k], 0);
+  const fm = (m) => (m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m`);
+  $('statSum').textContent = `집중 ${fm(sum('focus_min'))} · 잎 ${Math.floor(sum('focus_min') / 10)}송이 · 완주 ${sum('completed')}회 · 포기 ${sum('given_up')}회 · 이탈 ${sum('distractions')}분`;
+  const wd = ['일', '월', '화', '수', '목', '금', '토'];
+  $('stats').innerHTML = rows.map((x) => {
+    const d = new Date(x.day + 'T00:00:00');
+    return `<div class="srow"><span>${d.getMonth() + 1}/${d.getDate()} ${wd[d.getDay()]}</span><div class="bar"><i style="width:${(x.focus_min / max) * 100}%"></i></div><span class="n">${fm(x.focus_min)}</span><span class="ev">✓${x.completed} ✕${x.given_up} ⚠${x.distractions}</span></div>`;
+  }).join('');
+}
+
 $('saveCfg').onclick = async () => {
   await send({ type: 'saveConfig', url: $('url').value.trim(), key: $('key').value.trim() });
   flash($('cfgMsg'), '저장됨');
@@ -46,7 +60,7 @@ const auth = (type) => async () => {
   const r = await send({ type, email: $('email').value.trim(), password: $('pw').value });
   if (!r.ok) return flash($('authMsg'), r.error, true);
   if (!r.data) return flash($('authMsg'), '가입 확인 메일을 확인한 뒤 로그인하세요.');
-  render();
+  render().then(renderStats);
 };
 $('signin').onclick = auth('signIn');
 $('signup').onclick = auth('signUp');
@@ -56,7 +70,7 @@ $('addGoal').onclick = async () => {
   if (!title) return flash($('goalMsg'), '목표를 입력하세요', true);
   const r = await send({ type: 'addGoal', title, due_date: $('gDue').value, target_hours: +$('gHours').value || 50 });
   if (!r.ok) return flash($('goalMsg'), r.error, true);
-  $('gTitle').value = ''; render();
+  $('gTitle').value = ''; render().then(renderStats);
 };
 $('resetQ').onclick = () => document.querySelectorAll('.q').forEach((t, i) => (t.value = DEFAULT_QUESTIONS[i]));
 $('saveAll').onclick = async () => {
@@ -75,4 +89,4 @@ $('saveAll').onclick = async () => {
   const r = await send({ type: 'saveSettings', settings });
   flash($('saveMsg'), r.ok ? '저장됨 (클라우드 동기화)' : r.error, !r.ok);
 };
-render();
+render().then(renderStats);

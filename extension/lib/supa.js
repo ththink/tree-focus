@@ -43,8 +43,9 @@ export async function signUp(email, password) {
   const j = await authCall('signup', { email, password });
   return saveAuth(j); // 이메일 인증이 켜져 있으면 null → 메일 확인 후 로그인
 }
+// 로그아웃 시 이전 계정의 목표·세션·기록 대기열까지 지움 (다른 계정으로 로그인해도 섞이지 않게)
 export async function signOut() {
-  await chrome.storage.local.remove('auth');
+  await chrome.storage.local.remove(['auth', 'goals', 'session', 'outbox', 'settings']);
 }
 export async function currentUser() {
   const { auth } = await load();
@@ -74,7 +75,7 @@ export async function rest(path, { method = 'GET', body, prefer, headers = {} } 
   const h = { apikey: key, Authorization: `Bearer ${t}`, 'Content-Type': 'application/json', ...headers };
   if (prefer) h.Prefer = prefer;
   const r = await fetch(`${url}/rest/v1/${path}`, { method, headers: h, body: body ? JSON.stringify(body) : undefined });
-  if (!r.ok) throw new Error(`${method} ${path} → ${r.status} ${await r.text()}`);
+  if (!r.ok) throw Object.assign(new Error(`${method} ${path} → ${r.status} ${await r.text()}`), { status: r.status });
   if (headers.Range) return r.headers.get('content-range');
   const txt = await r.text();
   return txt ? JSON.parse(txt) : [];

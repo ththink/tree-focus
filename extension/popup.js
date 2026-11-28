@@ -39,6 +39,9 @@ async function load(goalId) {
   $('todayChip').textContent = `오늘 새 잎 ${today}장`;
   $('nextChip').textContent = pr.done ? '완성!' : `다음 잎까지 ${pr.nextIn}분`;
   $('totalChip').textContent = `누적 ${fmt(st.minutes.total)}`;
+  $('pcChip').textContent = st.desktopAlive ? '🖥 PC 앱 연결됨' : '🖥 PC 앱 꺼짐';
+  $('pcChip').title = st.desktopAlive ? '브라우저 밖 프로그램도 감지 중' : 'Windows 앱이 꺼져 있어 브라우저 밖 활동은 감지되지 않습니다';
+  if (st.pending) $('pcChip').textContent += ` · 전송 대기 ${st.pending}`;
   $('health').textContent = `${hs.name} ${hs.h}`;
   $('healthBar').style.width = `${hs.h}%`;
   $('healthBar').style.background = hs.color;

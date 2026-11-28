@@ -17,7 +17,13 @@ const safe = async (fn) => { try { return await fn(); } catch (e) { console.warn
 // ---------- 차단 (declarativeNetRequest 리다이렉트) ----------
 const esc = (d) => d.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-async function syncBlockRules() {
+// 여러 이벤트가 동시에 규칙을 갱신하면 id 충돌이 나므로 한 줄로 세워 실행
+let rulesChain = Promise.resolve();
+function syncBlockRules() {
+  rulesChain = rulesChain.then(doSyncBlockRules, doSyncBlockRules);
+  return rulesChain;
+}
+async function doSyncBlockRules() {
   const { settings, passes } = await getLocal();
   const now = Date.now();
   const gate = chrome.runtime.getURL('gate.html');
@@ -64,11 +70,41 @@ async function classifyActiveTab() {
   const tab = win.tabs?.find((t) => t.active);
   const host = safeHost(tab?.url);
   if (!tab || !host) return { kind: 'neutral', tab };
-  const { settings, passes } = await getLocal();
-  const now = Date.now();
-  if (Object.keys(passes).some((d) => passes[d] > now && hostMatches(host, d))) return { kind: 'neutral', tab, host };
+  const { settings, passes, session } = await getLocal();
   if (settings.allowed_sites.some((d) => hostMatches(host, d))) return { kind: 'work', tab, host };
+  // 세션 밖에서는 입장권이 있는 차단 사이트는 중립. 세션 중에는 입장권이 있어도 이탈로 처리
+  if (!session.active && Object.keys(passes).some((d) => passes[d] > Date.now() && hostMatches(host, d))) return { kind: 'neutral', tab, host };
   return { kind: 'distract', tab, host };
+}
+// 3분 동안 키보드·마우스 입력이 없으면 자리 비움 → 집중으로 세지 않음 (이탈 경고는 그대로)
+const isIdle = async () => (await safe(() => chrome.idle.queryState(180))) !== 'active';
+
+// ---------- 보내기 대기열 (오프라인이어도 기록 유실 없음) ----------
+async function post(path, body, prefer) {
+  try {
+    if ((await rest(path, { method: 'POST', body, prefer })) !== null) return true;
+  } catch (e) {
+    if (e.status >= 400 && e.status < 500) return false; // 서버가 거부한 기록은 버림
+  }
+  const { outbox = [] } = await chrome.storage.local.get('outbox');
+  outbox.push({ path, body, prefer, at: Date.now() });
+  await setLocal({ outbox: outbox.slice(-1000) });
+  return false;
+}
+async function flushOutbox() {
+  const { outbox = [] } = await chrome.storage.local.get('outbox');
+  if (!outbox.length || !(await currentUser())) return;
+  const keep = [];
+  for (let i = 0; i < outbox.length; i++) {
+    const it = outbox[i];
+    if (Date.now() - it.at > 6 * 864e5) continue; // 6일 지난 건 서버도 안 받음
+    try {
+      if ((await rest(it.path, { method: 'POST', body: it.body, prefer: it.prefer })) === null) { keep.push(...outbox.slice(i)); break; }
+    } catch (e) {
+      if (!(e.status >= 400 && e.status < 500)) { keep.push(...outbox.slice(i)); break; } // 네트워크 오류 → 나중에
+    }
+  }
+  await setLocal({ outbox: keep });
 }
 
 let lastWarn = 0; // 이탈 기록은 1분에 1회 (= 건강 -5/분)
@@ -80,7 +116,7 @@ async function checkDistraction() {
   await safe(() => chrome.scripting.executeScript({ target: { tabId: c.tab.id }, files: ['overlay.js'] }));
   if (Date.now() - lastWarn >= 59_000) {
     lastWarn = Date.now();
-    safe(() => rest('distraction_events', { method: 'POST', body: { source: 'chrome', target: c.host } }));
+    post('distraction_events', { source: 'chrome', target: c.host });
   }
 }
 
@@ -95,14 +131,34 @@ async function sampleFocus() {
   let cur = sample && sample.key === key ? sample : { key, work: 0, all: 0, goal_id: session.goal_id };
   if (sample && sample.key !== key && sample.all && sample.work * 2 >= sample.all && sample.goal_id) {
     const minute = new Date(sample.key * 60000).toISOString();
-    safe(() => rest('focus_minutes', { method: 'POST', prefer: 'resolution=ignore-duplicates', body: { minute, goal_id: sample.goal_id, source: 'chrome' } }));
+    post('focus_minutes', { minute, goal_id: sample.goal_id, source: 'chrome' }, 'resolution=ignore-duplicates');
   }
   if (sessionLive(session)) {
     const c = await classifyActiveTab();
-    if (c.kind !== 'neutral') { cur.all++; if (c.kind === 'work') cur.work++; }
+    const kind = c.kind === 'work' && (await isIdle()) ? 'neutral' : c.kind;
+    if (kind !== 'neutral') { cur.all++; if (kind === 'work') cur.work++; }
     cur.goal_id = session.goal_id;
   }
   await chrome.storage.session.set({ sample: cur });
+}
+
+// ---------- PC 앱(Windows) 연결 ----------
+// PC 앱이 127.0.0.1:47615 에서 기다림. 확장이 살아 있다고 알려야 PC 앱이 '이 브라우저는 확장이 감시 중'으로 판단.
+// 응답의 session_rev 가 바뀌면 PC 앱에서 세션이 시작/종료된 것 → 즉시 클라우드에서 다시 읽음.
+const BRIDGE = 'http://127.0.0.1:47615/heartbeat';
+async function heartbeat(reason) {
+  const { session, desktop } = await chrome.storage.local.get(['session', 'desktop']);
+  try {
+    const r = await fetch(BRIDGE, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(1500),
+      body: JSON.stringify({ v: chrome.runtime.getManifest().version, session_active: !!session?.active, reason }),
+    });
+    const j = await r.json();
+    await setLocal({ desktop: { at: Date.now(), rev: j.session_rev } });
+    if (desktop && desktop.rev !== j.session_rev) await pullCloud();
+  } catch {
+    /* PC 앱이 꺼져 있음 */
+  }
 }
 
 // 아이콘 배지: 세션 중 남은 분
@@ -132,7 +188,7 @@ async function pullCloud() {
   const upd = {};
   if (st) {
     if (st.length) upd.settings = { ...DEFAULT_SETTINGS, ...st[0] };
-    else { const cur = (await getLocal()).settings; await safe(() => rest('settings', { method: 'POST', body: cur })); }
+    else await pushSettings((await getLocal()).settings); // 첫 로그인: 내 설정 행 생성
   }
   if (goals) upd.goals = goals;
   if (fs && fs.length) {
@@ -141,6 +197,7 @@ async function pullCloud() {
   }
   await setLocal(upd);
   if (upd.settings) await syncBlockRules();
+  flushOutbox();
   if (upd.session?.active && upd.session.ends_at) chrome.alarms.create('session-end', { when: Date.parse(upd.session.ends_at) });
   await endIfExpired();
 }
@@ -196,7 +253,9 @@ const handlers = {
     await pullCloud();
     const l = await getLocal();
     const goal = l.goals.find((g) => g.id === (goal_id || l.session.goal_id) && g.active) || l.goals.find((g) => g.active) || null;
-    return { ...l, user: await currentUser(), goal, minutes: await goalMinutes(goal?.id) };
+    const { desktop, outbox = [] } = await chrome.storage.local.get(['desktop', 'outbox']);
+    return { ...l, user: await currentUser(), goal, minutes: await goalMinutes(goal?.id),
+      desktopAlive: !!desktop && Date.now() - desktop.at < 90_000, pending: outbox.length };
   },
   async startSession({ goal_id, duration_min, allowed_sites }) {
     if (Array.isArray(allowed_sites)) {
@@ -210,6 +269,7 @@ const handlers = {
     await chrome.storage.session.remove('sample');
     checkDistraction();
     updateBadge();
+    heartbeat('session');
     return true;
   },
   async stopSession() {
@@ -218,18 +278,23 @@ const handlers = {
     await pushSession({ ...session, active: false });
     chrome.alarms.clear('session-end');
     updateBadge();
+    heartbeat('session');
     return true;
   },
   async saveSettings({ settings }) { await pushSettings(settings); return true; },
   async saveConfig({ url, key }) { await setLocal({ supaUrl: url, supaKey: key }); return true; },
   async signIn({ email, password }) { const a = await signIn(email, password); await pullCloud(); return !!a; },
   async signUp({ email, password }) { const a = await signUp(email, password); if (a) await pullCloud(); return !!a; },
-  async signOut() { await signOut(); return true; },
+  async signOut() { await signOut(); await syncBlockRules(); updateBadge(); return true; },
   async addGoal({ title, due_date, target_hours }) {
     const r = await rest('goals', { method: 'POST', prefer: 'return=representation', body: { title, due_date: due_date || null, target_hours } });
     if (!r) throw new Error('로그인 후 목표를 추가할 수 있습니다.');
     await pullCloud();
     return r[0];
+  },
+  async stats({ days = 7 }) {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    return rest('rpc/focus_stats', { method: 'POST', body: { p_days: days, p_tz: tz } });
   },
   async deleteGoal({ id }) { await rest(`goals?id=eq.${id}`, { method: 'DELETE' }); await pullCloud(); return true; },
   async gateSubmit({ target, answers, minutes }) {
@@ -242,7 +307,7 @@ const handlers = {
     await setLocal({ passes });
     await syncBlockRules();
     chrome.alarms.create('pass-expiry:' + key, { when: passes[key] });
-    safe(() => rest('gate_logs', { method: 'POST', body: { site: key, answers, minutes } }));
+    post('gate_logs', { site: key, answers, minutes });
     return true;
   },
   async allowCurrentSite({ host }) {
@@ -263,17 +328,16 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
 });
 
 // ---------- 이벤트 / 알람 ----------
-chrome.runtime.onInstalled.addListener(async () => {
-  chrome.alarms.create('tick', { periodInMinutes: 1 });
-  chrome.alarms.create('recheck', { periodInMinutes: 0.5 });
-  await syncBlockRules();
-  pullCloud();
-});
-chrome.runtime.onStartup.addListener(async () => { await syncBlockRules(); pullCloud(); });
+async function ensureAlarms() {
+  if (!(await chrome.alarms.get('tick'))) chrome.alarms.create('tick', { periodInMinutes: 1 });
+  if (!(await chrome.alarms.get('recheck'))) chrome.alarms.create('recheck', { periodInMinutes: 0.5 });
+}
+chrome.runtime.onInstalled.addListener(async () => { await ensureAlarms(); await syncBlockRules(); pullCloud(); heartbeat('install'); });
+chrome.runtime.onStartup.addListener(async () => { await ensureAlarms(); await syncBlockRules(); pullCloud(); heartbeat('startup'); });
 
 chrome.alarms.onAlarm.addListener(async (a) => {
   if (a.name === 'tick') { await pullCloud(); await expirePasses(); }
-  if (a.name === 'recheck') { await sampleFocus(); await expirePasses(); await checkDistraction(); }
+  if (a.name === 'recheck') { await sampleFocus(); await expirePasses(); await checkDistraction(); heartbeat('tick'); }
   updateBadge();
   if (a.name.startsWith('pass-expiry:')) await expirePasses();
   if (a.name === 'session-end') await endIfExpired();
@@ -281,7 +345,11 @@ chrome.alarms.onAlarm.addListener(async (a) => {
 
 chrome.tabs.onActivated.addListener(() => checkDistraction());
 chrome.tabs.onUpdated.addListener((id, info) => { if (info.status === 'complete' || info.url) checkDistraction(); });
-chrome.windows.onFocusChanged.addListener(() => checkDistraction());
+chrome.windows.onFocusChanged.addListener((w) => {
+  checkDistraction();
+  if (w !== chrome.windows.WINDOW_ID_NONE) heartbeat('focus'); // 브라우저가 앞에 오는 즉시 PC 앱에 알림
+});
 
 // 서비스 워커가 깨어날 때마다 규칙 보정
 syncBlockRules().catch((e) => console.warn('syncBlockRules', e));
+ensureAlarms();
