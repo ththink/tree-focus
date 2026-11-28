@@ -76,25 +76,50 @@ def tree_progress(minutes, target_hours=50):
     return dict(stage=stage, total=total, p=p, name=name, next_in=10 - minutes % 10)
 
 
-LEAF = ["#4caf50", "#66bb6a", "#2e7d32"]
 _cache = {}
 
 
-def draw_tree(canvas, minutes, target_hours=50, seed=1, size=300):
+def tree_health(health=100):
+    """70↑ 건강 / 40↑ 시듦 / 15↑ 병듦 / 그 아래 고사 위기 (tree.js treeHealth 와 동일)"""
+    h = max(0, min(100, 100 if health is None else health))
+    if h >= 70:
+        return dict(h=h, key="ok", name="건강", leaf=["#4caf50", "#66bb6a", "#2e7d32"], sprout="#8bc34a", stem="#7cb342", bark="#6d4c41")
+    if h >= 40:
+        return dict(h=h, key="wilt", name="시듦", leaf=["#c0ca33", "#cddc39", "#9e9d24"], sprout="#c0ca33", stem="#9e9d24", bark="#6d4c41")
+    if h >= 15:
+        return dict(h=h, key="sick", name="병듦", leaf=["#a1887f", "#8d6e63", "#bcaaa4"], sprout="#a1887f", stem="#8d6e63", bark="#5d4037")
+    return dict(h=h, key="dying", name="고사 위기", leaf=["#795548", "#6d4c41", "#8d6e63"], sprout="#795548", stem="#757575", bark="#757575")
+
+
+def leaf_kept(j, health):
+    keep = 100 if health >= 40 else health * 2
+    return ((j * 2654435761) & M32) % 100 < keep
+
+
+def draw_tree(canvas, minutes, target_hours=50, seed=1, size=300, health=100):
     """tkinter Canvas에 200x200 좌표계를 size 픽셀로 확대해 그림."""
     canvas.delete("all")
     k = size / 200
     pr = tree_progress(minutes, target_hours)
+    hs = tree_health(health)
+    pr["health"] = hs
+    LEAF = hs["leaf"]
     stage, total, p = pr["stage"], pr["total"], pr["p"]
     canvas.create_oval(30 * k, 179 * k, 170 * k, 197 * k, fill="#d7ccc8", outline="")
+    if stage >= 3 and hs["h"] < 70:
+        for i in range(min(12, (100 - hs["h"]) // 6)):
+            x, y = 45 + (i * 37) % 110, 184 + (i * 13) % 7
+            _ellipse(canvas, x * k, y * k, 3.5 * k, 1.6 * k, (i * 47) % 180, LEAF[i % 3])
     if stage == 0:
         canvas.create_oval(94 * k, 180 * k, 106 * k, 188 * k, fill="#795548", outline="")
         return pr
     if stage < 3:
         h = 8 + stage * 6
-        canvas.create_line(100 * k, 186 * k, 100 * k, (186 - h) * k, fill="#7cb342", width=2.5 * k, capstyle="round")
-        for cx, rot in ((94, -25), (106, 25)):
-            _ellipse(canvas, cx * k, (186 - h) * k, 6 * k, 3 * k, rot, "#8bc34a")
+        canvas.create_line(100 * k, 186 * k, 100 * k, (186 - h) * k, fill=hs["stem"], width=2.5 * k, capstyle="round")
+        droop = 25 if hs["h"] >= 70 else 50 if hs["h"] >= 40 else 75
+        _ellipse(canvas, 94 * k, (186 - h) * k, 6 * k, 3 * k, -droop, hs["sprout"])
+        if hs["h"] >= 15:
+            _ellipse(canvas, 106 * k, (186 - h) * k, 6 * k, 3 * k, droop, hs["sprout"])
         return pr
     if seed not in _cache:
         _cache[seed] = build_tree(seed)
@@ -103,13 +128,20 @@ def draw_tree(canvas, minutes, target_hours=50, seed=1, size=300):
     s = 0.35 + 0.65 * p
     tx = lambda x: (100 + (x - 100) * s) * k
     ty = lambda y: (186 + (y - 186) * s) * k
+    j = -1
     for e in els[: min(n, len(els))]:
         if e["t"] == "b":
-            canvas.create_line(tx(e["x1"]), ty(e["y1"]), tx(e["x2"]), ty(e["y2"]), fill="#6d4c41",
+            canvas.create_line(tx(e["x1"]), ty(e["y1"]), tx(e["x2"]), ty(e["y2"]), fill=hs["bark"],
                                width=max(1, e["w"] * s * k), capstyle="round")
         elif e["t"] == "l":
+            j += 1
+            if not leaf_kept(j, hs["h"]):
+                continue
             _ellipse(canvas, tx(e["x"]), ty(e["y"]), e["r"] * s * k, e["r"] * 0.55 * s * k, e["rot"], LEAF[e["g"]])
-        else:
+            if hs["h"] < 40 and j % 3 == 0:
+                r = 1.2 * s * k
+                canvas.create_oval(tx(e["x"]) - r, ty(e["y"]) - r, tx(e["x"]) + r, ty(e["y"]) + r, fill="#3e2723", outline="")
+        elif hs["h"] >= 70:
             r = (3.2 if p >= 1 else 2.6) * s * k
             canvas.create_oval(tx(e["x"]) - r, ty(e["y"]) - r, tx(e["x"]) + r, ty(e["y"]) + r,
                                fill="#e53935" if p >= 1 else "#f48fb1", outline="")

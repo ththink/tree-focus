@@ -18,7 +18,7 @@ from tkinter import messagebox, ttk
 import psutil
 
 from supa import Supa
-from tree import draw_tree, seed_from, tree_progress
+from tree import draw_tree, seed_from
 
 try:
     import win32api
@@ -37,11 +37,18 @@ POLL_SEC = 15
 CHECK_MS = 1500
 DEFAULT_SETTINGS = dict(blocked_sites=["youtube.com", "instagram.com"], allowed_sites=[],
                         allowed_apps=["notion.exe", "excel.exe", "winword.exe", "powerpnt.exe", "code.exe"],
-                        questions=[], pass_minutes=[5, 10, 15])
+                        questions=[], pass_minutes=[5, 10, 15], session_presets=[25, 50, 90])
 
 
-def now_iso():
-    return dt.datetime.now(dt.timezone.utc).isoformat()
+def now_iso(offset_sec=0):
+    return (dt.datetime.now(dt.timezone.utc) + dt.timedelta(seconds=offset_sec)).isoformat()
+
+
+def parse_iso(s):
+    try:
+        return dt.datetime.fromisoformat(s.replace("Z", "+00:00")).timestamp() if s else None
+    except ValueError:
+        return None
 
 
 def foreground():
@@ -110,7 +117,7 @@ class Sync(threading.Thread):
         st = s.rest("settings?select=*") or []
         goals = s.rest("goals?select=*&active=eq.true&order=created_at.asc") or []
         fs = s.rest("focus_state?select=*") or []
-        session = dict(active=fs[0]["active"], goal_id=fs[0]["goal_id"], started_at=fs[0]["started_at"]) if fs \
+        session = {k: fs[0].get(k) for k in ("active", "goal_id", "started_at", "ends_at", "duration_min")} if fs \
             else dict(active=False, goal_id=None)
         gid = session["goal_id"] if session["active"] else (self.view_goal or session["goal_id"])
         goal = next((g for g in goals if g["id"] == gid), goals[0] if goals else None)
@@ -124,10 +131,19 @@ class Sync(threading.Thread):
                               session=session, goal=goal, minutes=minutes)
 
     # --- writes ---
-    def set_session(self, active, goal_id):
-        sess = dict(active=active, goal_id=goal_id, started_at=now_iso() if active else self.get()["session"].get("started_at"))
+    def start_session(self, goal_id, duration_min):
+        sess = dict(active=True, goal_id=goal_id, started_at=now_iso(), ends_at=now_iso(duration_min * 60),
+                    duration_min=duration_min)
+        self._push_session(sess)
+
+    def stop_session(self):
+        sess = {**self.get()["session"], "active": False}
+        self._push_session(sess)
+
+    def _push_session(self, sess):
         with self.lock:
             self.state["session"] = sess
+        # 서버 트리거가 완주 +10 / 포기 -10 처리 → 직후 다시 pull 해서 건강도 반영
         self.put(lambda: self.supa.rest("focus_state", "POST", {**sess, "updated_at": now_iso()},
                                         prefer="resolution=merge-duplicates"))
 
@@ -140,11 +156,14 @@ class Sync(threading.Thread):
         self.put(lambda: self.supa.rest("distraction_events", "POST", dict(source="desktop", target=proc)))
 
     def allow_app(self, proc):
+        apps = list(self.get()["settings"]["allowed_apps"])
+        if proc not in apps:
+            apps.append(proc)
+        self.set_allowed_apps(apps)
+
+    def set_allowed_apps(self, apps):
         with self.lock:
-            apps = list(self.state["settings"]["allowed_apps"])
-            if proc not in apps:
-                apps.append(proc)
-            self.state["settings"]["allowed_apps"] = apps
+            self.state["settings"] = {**self.state["settings"], "allowed_apps": apps}
         self.put(lambda: self.supa.rest("settings", "POST", dict(allowed_apps=apps, updated_at=now_iso()),
                                         prefer="resolution=merge-duplicates"))
 
@@ -185,14 +204,15 @@ class Overlay:
         btn = dict(font=("Malgun Gothic", 12), bd=0, padx=18, pady=10, cursor="hand2")
         tk.Button(row, text="업무로 돌아가기", bg="#43a047", fg="white", command=self.back, **btn).pack(side="left", padx=6)
         tk.Button(row, text="이 앱은 업무용 (허용 목록 추가)", bg="#2b3a33", fg="#dfe7e2", command=self.allow, **btn).pack(side="left", padx=6)
-        tk.Button(row, text="세션 종료", bg="#2b3a33", fg="#dfe7e2", command=self.stop, **btn).pack(side="left", padx=6)
+        tk.Button(row, text="세션 포기 (건강 -10)", bg="#2b3a33", fg="#dfe7e2", command=self.stop, **btn).pack(side="left", padx=6)
         w.focus_force()
 
     def _msg(self, proc, title):
         goal = (self.app.sync.get().get("goal") or {}).get("title", "")
         t = f"\n({title[:60]})" if title else ""
         g = f"\n\n🎯 {goal}" if goal else ""
-        return f"{proc} 은(는) 업무 허용 목록에 없습니다.{t}\n지금 이 화면이 목표에 도움이 되나요?{g}"
+        return (f"{proc} 은(는) 업무 허용 목록에 없습니다.{t}\n지금 이 화면이 목표에 도움이 되나요?{g}"
+                f"\n\n🥀 이탈 1분마다 나무 건강 -5 · 중도 포기 -10")
 
     def hide(self):
         if self.win:
@@ -212,8 +232,9 @@ class Overlay:
         self.hide()
 
     def stop(self):
-        self.app.stop_session()
-        self.hide()
+        if messagebox.askyesno(APP_NAME, "세션을 포기하면 나무 건강이 -10 됩니다. 포기할까요?", parent=self.win):
+            self.app.stop_session()
+            self.hide()
 
 
 # ---------------- 메인 창 ----------------
@@ -223,12 +244,12 @@ class App:
         self.sync = Sync(self.supa)
         self.root = tk.Tk()
         self.root.title(APP_NAME)
-        self.root.geometry("360x600")
-        self.root.minsize(340, 560)
+        self.root.geometry("360x690")
+        self.root.minsize(340, 650)
         self.overlay = Overlay(self)
         self.minute_key = None
         self.samples = [0, 0]  # [업무 샘플, 전체 샘플] (현재 분)
-        self.last_distract_log = {}
+        self.last_distract_log = 0
         self._build()
         self.sync.start()
         if not self.supa.logged_in:
@@ -249,8 +270,14 @@ class App:
         self.canvas.pack(pady=6)
         self.stage_lbl = ttk.Label(r, font=("Malgun Gothic", 13, "bold"))
         self.stage_lbl.pack()
+        self.health_lbl = ttk.Label(r)
+        self.health_lbl.pack()
+        self.health_bar = ttk.Progressbar(r, maximum=100)
+        self.health_bar.pack(fill="x", pady=2, **pad)
         self.stage_bar = ttk.Progressbar(r, maximum=10)
         self.stage_bar.pack(fill="x", pady=4, **pad)
+        self.timer_lbl = ttk.Label(r, font=("Malgun Gothic", 22, "bold"))
+        self.timer_lbl.pack()
         self.info_lbl = ttk.Label(r, justify="center")
         self.info_lbl.pack(pady=4)
         self.btn = ttk.Button(r, command=self.toggle_session)
@@ -275,19 +302,80 @@ class App:
     def toggle_session(self):
         st = self.sync.get()
         if st["session"]["active"]:
-            self.stop_session()
-        else:
-            goal = st.get("goal")
-            if not goal:
-                messagebox.showinfo(APP_NAME, "크롬 확장 설정에서 목표를 먼저 추가하세요.")
-                return
-            self.sync.set_session(True, goal["id"])
-        self.refresh(reschedule=False)
+            if messagebox.askyesno(APP_NAME, "세션을 포기하면 나무 건강이 -10 됩니다. 포기할까요?"):
+                self.stop_session()
+            return
+        goal = st.get("goal")
+        if not goal:
+            messagebox.showinfo(APP_NAME, "크롬 확장 설정에서 목표를 먼저 추가하세요.")
+            return
+        self.start_dialog(goal, st["settings"])
+
+    def start_dialog(self, goal, settings):
+        """세션 시작: 시간 선택 + 이번 세션 허용 앱 편집 (편집 내용은 저장됨)"""
+        d = tk.Toplevel(self.root)
+        d.title("집중 세션 시작")
+        d.transient(self.root)
+        d.grab_set()
+        ttk.Label(d, text=f"🎯 {goal['title']}", font=("Malgun Gothic", 12, "bold")).pack(padx=12, pady=(12, 6), anchor="w")
+        ttk.Label(d, text="세션 시간").pack(padx=12, anchor="w")
+        presets = settings.get("session_presets") or [25, 50, 90]
+        dur = tk.IntVar(value=50 if 50 in presets else presets[0])
+        row = ttk.Frame(d)
+        row.pack(padx=12, pady=4, fill="x")
+        for m in presets:
+            ttk.Radiobutton(row, text=f"{m}분", value=m, variable=dur).pack(side="left", padx=4)
+        ttk.Label(d, text="이번 세션 허용 앱 (프로세스명, 한 줄에 하나)").pack(padx=12, pady=(8, 0), anchor="w")
+        txt = tk.Text(d, width=40, height=8)
+        txt.insert("1.0", "\n".join(settings.get("allowed_apps", [])))
+        txt.pack(padx=12, pady=4)
+        # 현재 실행 중인 창 목록에서 골라 넣기
+        running = sorted({p for p in self.visible_processes() if p not in BROWSERS and p not in NEUTRAL})
+        if running:
+            pick = ttk.Combobox(d, values=running, state="readonly")
+            pick.set("실행 중인 앱에서 추가…")
+            pick.bind("<<ComboboxSelected>>", lambda _: txt.insert("end", "\n" + pick.get()))
+            pick.pack(padx=12, fill="x")
+        ttk.Label(d, text="브라우저 안 허용 사이트는 크롬 확장 팝업에서 편집", foreground="#5f6f65").pack(padx=12, pady=4, anchor="w")
+
+        def go():
+            apps = [x.strip().lower() for x in txt.get("1.0", "end").splitlines() if x.strip()]
+            if apps != settings.get("allowed_apps"):
+                self.sync.set_allowed_apps(apps)
+            self.sync.start_session(goal["id"], dur.get())
+            d.destroy()
+            self.refresh(reschedule=False)
+
+        ttk.Button(d, text="시작", command=go).pack(padx=12, pady=(4, 12), fill="x", ipady=6)
+
+    def visible_processes(self):
+        if not IS_WIN:
+            return []
+        names = []
+
+        def cb(hwnd, _):
+            if win32gui.IsWindowVisible(hwnd) and win32gui.GetWindowText(hwnd):
+                try:
+                    _, pid = win32process.GetWindowThreadProcessId(hwnd)
+                    names.append(psutil.Process(pid).name().lower())
+                except Exception:
+                    pass
+        win32gui.EnumWindows(cb, None)
+        return names
 
     def stop_session(self):
-        self.sync.set_session(False, self.sync.get()["session"].get("goal_id"))
+        self.sync.stop_session()
         self.overlay.hide()
         self.refresh(reschedule=False)
+
+    def complete_session(self, st):
+        self.sync.stop_session()
+        self.overlay.hide()
+        self.root.deiconify()
+        self.root.lift()
+        self.root.attributes("-topmost", True)
+        self.root.after(1000, lambda: self.root.attributes("-topmost", False))
+        messagebox.showinfo(APP_NAME, f"🌳 {st['session'].get('duration_min')}분 세션 완주!\n나무 건강 +10")
 
     # --- 주기 작업 ---
     def check(self):
@@ -296,10 +384,14 @@ class App:
             hwnd, proc, title = foreground()
             kind = classify(proc, st["settings"]["allowed_apps"])
             active = st["session"]["active"]
+            ends = parse_iso(st["session"].get("ends_at"))
+            if active and ends and time.time() >= ends:
+                self.complete_session(st)
+                active = False
             if active and kind == "distract":
                 self.overlay.show(proc, title, hwnd)
-                if time.time() - self.last_distract_log.get(proc, 0) > 60:
-                    self.last_distract_log[proc] = time.time()
+                if time.time() - self.last_distract_log >= 59:  # 1분에 1회 = 건강 -5/분
+                    self.last_distract_log = time.time()
                     self.sync.log_distraction(proc)
             elif self.overlay.win and kind == "work":
                 self.overlay.hide()
@@ -329,22 +421,36 @@ class App:
         self.goal_box.configure(state="disabled" if st["session"]["active"] else "readonly")
         target = (goal or {}).get("target_hours", 50)
         m = st["minutes"]
-        pr = draw_tree(self.canvas, m["total"], target, seed_from(goal["id"] if goal else "none"), size=300)
+        key = (m["total"], target, (goal or {}).get("id"), (goal or {}).get("health", 100))
+        if key != getattr(self, "_tree_key", None):  # 바뀔 때만 다시 그림
+            self._tree_key = key
+            self._pr = draw_tree(self.canvas, m["total"], target, seed_from(goal["id"] if goal else "none"), size=300,
+                                 health=(goal or {}).get("health", 100))
+        pr = self._pr
+        hs = pr["health"]
         self.stage_lbl.config(text=f"{pr['name']}  Lv.{pr['stage']}")
+        self.health_lbl.config(text=f"나무 건강: {hs['name']} {hs['h']}/100")
+        self.health_bar["value"] = hs["h"]
         self.stage_bar["value"] = 10 - pr["next_in"]
         fmt = lambda x: f"{x // 60}시간 {x % 60}분" if x >= 60 else f"{x}분"
         self.info_lbl.config(text=f"다음 성장까지 {pr['next_in']}분 · 진행률 {pr['p'] * 100:.1f}% ({target}h)\n"
                                   f"오늘 {fmt(m['today'])} · 누적 {fmt(m['total'])}")
         active = st["session"]["active"]
-        self.btn.config(text="집중 세션 종료" if active else "집중 세션 시작")
-        msg = "● 집중 세션 진행 중 — 허용 앱 외 사용 시 경고" if active else "세션을 시작하면 이탈 감지가 켜집니다"
+        self.btn.config(text="세션 포기 (건강 -10)" if active else "집중 세션 시작")
+        ends = parse_iso(st["session"].get("ends_at"))
+        if active and ends:
+            left = max(0, int(ends - time.time()))
+            self.timer_lbl.config(text=f"{left // 60:02d}:{left % 60:02d}")
+        else:
+            self.timer_lbl.config(text="")
+        msg = "● 집중 세션 진행 중 — 허용 앱 외 사용 시 경고, 1분마다 건강 -5" if active else "세션을 시작하면 이탈 감지가 켜집니다"
         if not self.supa.logged_in:
             msg = "로그인이 필요합니다 (계정 버튼)"
         if st.get("error"):
             msg += f"\n⚠ 동기화 오류: {st['error']}"
         self.status_lbl.config(text=msg)
         if reschedule:
-            self.root.after(5000, self.refresh)
+            self.root.after(1000, self.refresh)
 
     # --- 로그인 ---
     def login_dialog(self):

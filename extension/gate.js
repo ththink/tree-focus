@@ -15,7 +15,7 @@ let i = 0, minutes = null;
 
 if (st.goal) {
   $('goal').textContent = `🎯 목표: ${st.goal.title}${st.goal.due_date ? ` (${st.goal.due_date})` : ''}`;
-  $('tree').innerHTML = renderTreeSVG(st.minutes.total, st.goal.target_hours, seedFrom(st.goal.id));
+  $('tree').innerHTML = renderTreeSVG(st.minutes.total, st.goal.target_hours, seedFrom(st.goal.id), st.goal.health ?? 100);
 }
 
 function show() {

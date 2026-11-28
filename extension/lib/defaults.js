@@ -16,6 +16,7 @@ export const DEFAULT_SETTINGS = {
   allowed_apps: ['notion.exe', 'excel.exe', 'winword.exe', 'powerpnt.exe', 'code.exe'],
   questions: [],
   pass_minutes: [5, 10, 15],
+  session_presets: [25, 50, 90],
 };
 export const MIN_ANSWER_CHARS = 5;
 

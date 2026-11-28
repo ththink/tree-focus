@@ -71,15 +71,15 @@ async function classifyActiveTab() {
   return { kind: 'distract', tab, host };
 }
 
-const lastWarn = {}; // tabId → ms (같은 탭 연속 기록 방지)
+let lastWarn = 0; // 이탈 기록은 1분에 1회 (= 건강 -5/분)
 async function checkDistraction() {
   const { session } = await getLocal();
   if (!session.active) return;
   const c = await classifyActiveTab();
   if (c.kind !== 'distract') return;
   await safe(() => chrome.scripting.executeScript({ target: { tabId: c.tab.id }, files: ['overlay.js'] }));
-  if (!lastWarn[c.tab.id] || Date.now() - lastWarn[c.tab.id] > 60_000) {
-    lastWarn[c.tab.id] = Date.now();
+  if (Date.now() - lastWarn >= 59_000) {
+    lastWarn = Date.now();
     safe(() => rest('distraction_events', { method: 'POST', body: { source: 'chrome', target: c.host } }));
   }
 }
@@ -87,7 +87,7 @@ async function checkDistraction() {
 // ---------- 집중 1분 기록 ----------
 async function focusTick() {
   const { session } = await getLocal();
-  if (!session.active) return;
+  if (!session.active || (session.ends_at && Date.now() >= Date.parse(session.ends_at))) return;
   const c = await classifyActiveTab();
   if (c.kind !== 'work') return;
   const minute = new Date(Math.floor(Date.now() / 60000) * 60000).toISOString();
@@ -112,27 +112,49 @@ async function pullCloud() {
     else { const cur = (await getLocal()).settings; await safe(() => rest('settings', { method: 'POST', body: cur })); }
   }
   if (goals) upd.goals = goals;
-  if (fs && fs.length) upd.session = { active: fs[0].active, goal_id: fs[0].goal_id, started_at: fs[0].started_at };
+  if (fs && fs.length) {
+    const f = fs[0];
+    upd.session = { active: f.active, goal_id: f.goal_id, started_at: f.started_at, ends_at: f.ends_at, duration_min: f.duration_min };
+  }
   await setLocal(upd);
   if (upd.settings) await syncBlockRules();
+  if (upd.session?.active && upd.session.ends_at) chrome.alarms.create('session-end', { when: Date.parse(upd.session.ends_at) });
+  await endIfExpired();
+}
+
+// ---------- 정해진 시간 세션 ----------
+async function endIfExpired() {
+  const { session, goals } = await getLocal();
+  if (!session.active || !session.ends_at || Date.now() < Date.parse(session.ends_at)) return;
+  await pushSession({ ...session, active: false });
+  const g = goals.find((x) => x.id === session.goal_id);
+  chrome.notifications.create('session-done-' + Date.now(), {
+    type: 'basic', iconUrl: 'icons/128.png',
+    title: '🌳 집중 세션 완료!',
+    message: `${session.duration_min}분 완주 — 나무 건강 +10${g ? `\n🎯 ${g.title}` : ''}`,
+  });
 }
 
 async function pushSettings(settings) {
   await setLocal({ settings });
   await syncBlockRules();
-  const { blocked_sites, allowed_sites, allowed_apps, questions, pass_minutes } = settings;
+  const { blocked_sites, allowed_sites, allowed_apps, questions, pass_minutes, session_presets } = settings;
   await safe(() => rest('settings', {
     method: 'POST', prefer: 'resolution=merge-duplicates',
-    body: { blocked_sites, allowed_sites, allowed_apps, questions, pass_minutes, updated_at: new Date().toISOString() },
+    body: { blocked_sites, allowed_sites, allowed_apps, questions, pass_minutes, session_presets, updated_at: new Date().toISOString() },
   }));
 }
 
 async function pushSession(session) {
   await setLocal({ session });
+  const { active, goal_id, started_at, ends_at, duration_min } = session;
   await safe(() => rest('focus_state', {
     method: 'POST', prefer: 'resolution=merge-duplicates',
-    body: { ...session, updated_at: new Date().toISOString() },
+    body: { active, goal_id, started_at, ends_at: ends_at || null, duration_min: duration_min || null, updated_at: new Date().toISOString() },
   }));
+  // 서버 트리거가 건강도를 바꿨을 수 있으니 목표 새로 고침
+  const goals = await safe(() => rest('goals?select=*&order=created_at.asc'));
+  if (goals) await setLocal({ goals });
 }
 
 async function goalMinutes(goalId) {
@@ -153,14 +175,23 @@ const handlers = {
     const goal = l.goals.find((g) => g.id === (goal_id || l.session.goal_id) && g.active) || l.goals.find((g) => g.active) || null;
     return { ...l, user: await currentUser(), goal, minutes: await goalMinutes(goal?.id) };
   },
-  async startSession({ goal_id }) {
-    await pushSession({ active: true, goal_id, started_at: new Date().toISOString() });
+  async startSession({ goal_id, duration_min, allowed_sites }) {
+    if (Array.isArray(allowed_sites)) {
+      const { settings } = await getLocal();
+      await pushSettings({ ...settings, allowed_sites });
+    }
+    const now = Date.now();
+    const ends_at = new Date(now + duration_min * 60_000).toISOString();
+    await pushSession({ active: true, goal_id, started_at: new Date(now).toISOString(), ends_at, duration_min });
+    chrome.alarms.create('session-end', { when: Date.parse(ends_at) });
     checkDistraction();
     return true;
   },
   async stopSession() {
     const { session } = await getLocal();
+    if (!session.active) return true;
     await pushSession({ ...session, active: false });
+    chrome.alarms.clear('session-end');
     return true;
   },
   async saveSettings({ settings }) { await pushSettings(settings); return true; },
@@ -215,9 +246,10 @@ chrome.runtime.onInstalled.addListener(async () => {
 chrome.runtime.onStartup.addListener(async () => { await syncBlockRules(); pullCloud(); });
 
 chrome.alarms.onAlarm.addListener(async (a) => {
-  if (a.name === 'tick') { await pullCloud(); await expirePasses(); await focusTick(); }
+  if (a.name === 'tick') { await focusTick(); await pullCloud(); await expirePasses(); }
   if (a.name === 'recheck') { await expirePasses(); await checkDistraction(); }
   if (a.name.startsWith('pass-expiry:')) await expirePasses();
+  if (a.name === 'session-end') await endIfExpired();
 });
 
 chrome.tabs.onActivated.addListener(() => checkDistraction());

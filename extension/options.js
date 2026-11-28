@@ -28,6 +28,7 @@ async function render() {
   $('allowed').value = s.allowed_sites.join('\n');
   $('apps').value = s.allowed_apps.join('\n');
   $('passMin').value = s.pass_minutes.join(', ');
+  $('sessMin').value = (s.session_presets || [25, 50, 90]).join(', ');
   const qs = s.questions?.length ? s.questions : DEFAULT_QUESTIONS;
   $('qs').innerHTML = '';
   for (let i = 0; i < 10; i++) {
@@ -69,6 +70,8 @@ $('saveAll').onclick = async () => {
     questions: isDefault ? [] : qs.filter(Boolean),
   };
   if (!settings.pass_minutes.length) settings.pass_minutes = [5, 10, 15];
+  settings.session_presets = $('sessMin').value.split(',').map((x) => parseInt(x, 10)).filter((x) => x > 0 && x <= 480);
+  if (!settings.session_presets.length) settings.session_presets = [25, 50, 90];
   const r = await send({ type: 'saveSettings', settings });
   flash($('saveMsg'), r.ok ? '저장됨 (클라우드 동기화)' : r.error, !r.ok);
 };

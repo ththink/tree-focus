@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
   "name": "Focus Tree - 초집중",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "차단 사이트 앞에 10문항 문턱을 만들고, 집중 시간만큼 목표 나무를 키웁니다.",
-  "permissions": ["storage", "alarms", "tabs", "scripting", "declarativeNetRequest"],
+  "permissions": ["storage", "alarms", "tabs", "scripting", "declarativeNetRequest", "notifications"],
   "host_permissions": ["<all_urls>"],
   "background": { "service_worker": "background.js", "type": "module" },
   "action": { "default_popup": "popup.html", "default_icon": { "16": "icons/16.png", "48": "icons/48.png", "128": "icons/128.png" } },
