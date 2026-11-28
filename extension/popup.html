@@ -1,47 +1,67 @@
 <!doctype html>
 <html lang="ko"><head><meta charset="utf-8"><title>Focus Tree</title><link rel="stylesheet" href="ui.css">
 <style>
- body{width:340px;padding:12px}
- .tree{width:150px;margin:0 auto}
- .stat{display:flex;justify-content:space-between;margin:6px 0}
- .big{width:100%;padding:12px;font-size:15px;margin-top:8px}
- .durs{display:flex;gap:6px}.durs button{flex:1;padding:10px}.durs button.sel{outline:2px solid var(--pri);font-weight:700}
- .timer{font-size:34px;font-weight:700;text-align:center;font-variant-numeric:tabular-nums;margin:4px 0}
- .hbar>i{transition:width .3s}
- textarea{min-height:90px;font-size:12px}
+ body{width:340px;padding:10px 12px 12px;margin:0}
+ .top{display:flex;gap:6px;align-items:center}
+ .top select{flex:1}
+ .icon{padding:6px 10px}
+ .scene{position:relative;margin:8px 0 6px;border-radius:18px;overflow:hidden;aspect-ratio:1/1;max-height:214px;width:214px;margin-inline:auto}
+ .scene svg{width:100%;height:100%;display:block}
+ .toast{position:absolute;left:10px;right:10px;bottom:10px;background:rgba(20,40,25,.86);color:#fff;border-radius:10px;padding:8px 10px;font-size:13px;opacity:0;transform:translateY(8px);transition:.3s}
+ .toast.on{opacity:1;transform:none}
+ .name{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+ .name b{font-size:18px}
+ .chips{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}
+ .chip{font-size:12px;border-radius:999px;padding:3px 9px;background:var(--line);white-space:nowrap}
+ .chip.fresh{background:#e9f9c2;color:#33691e}
+ .meter{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:8px;align-items:center;font-size:12px;margin:4px 0}
+ .meter .bar{height:7px}
+ .durs{display:flex;gap:6px}.durs button{flex:1;padding:8px 0}.durs button.sel{outline:2px solid var(--pri);font-weight:700}
+ textarea{min-height:64px;font-size:12px}
+ label{margin:8px 0 4px;font-size:13px}
+ .big{width:100%;padding:11px;font-size:15px;margin-top:8px}
+ .timer{font-size:32px;font-weight:800;text-align:center;font-variant-numeric:tabular-nums;line-height:1.1}
  .center{text-align:center}
+ .card{padding:12px;margin:8px 0 0}
 </style></head>
 <body>
-  <div id="login" class="card" hidden>
-    <p>로그인하면 목표·기록이 클라우드에 동기화됩니다.</p>
+  <div id="login" class="card" hidden style="margin:0 0 8px">
+    <b>로그인이 필요합니다</b>
+    <p class="muted" style="margin:4px 0 8px">나무 성장·건강 기록은 클라우드에 저장됩니다.</p>
     <button class="pri" id="openOpts1">설정에서 로그인</button>
   </div>
-  <select id="goalSel"></select>
-  <div class="tree" id="tree"></div>
-  <div class="center"><b id="stageName"></b> <span class="muted" id="stageNum"></span></div>
-  <div class="stat"><span class="muted">나무 건강</span><span id="health"></span></div>
-  <div class="bar hbar"><i id="healthBar"></i></div>
-  <div class="stat"><span class="muted">다음 성장까지</span><span id="nextIn"></span></div>
-  <div class="bar"><i id="stageBar"></i></div>
-  <div class="stat"><span class="muted">목표 진행률</span><span id="pct"></span></div>
-  <div class="stat"><span class="muted">오늘 집중 / 누적</span><span id="mins"></span></div>
+  <div class="top">
+    <select id="goalSel" aria-label="목표"></select>
+    <button class="icon" id="openOpts" title="설정" aria-label="설정">⚙</button>
+  </div>
+  <div class="scene"><div id="tree"></div><div class="toast" id="toast"></div></div>
+  <div class="name"><b id="stageName"></b><span class="muted" id="pct"></span></div>
+  <div class="chips">
+    <span class="chip fresh" id="todayChip"></span>
+    <span class="chip" id="nextChip"></span>
+    <span class="chip" id="totalChip"></span>
+  </div>
+  <div class="meter"><span>건강</span><div class="bar"><i id="healthBar"></i></div><span id="health"></span></div>
 
-  <div id="idle" class="card" style="margin-top:10px">
-    <label style="margin-top:0">세션 시간</label>
+  <div id="idle" class="card">
     <div class="durs" id="durs"></div>
-    <label>이번 세션 허용 사이트 <span class="muted" style="font-weight:400">(한 줄에 하나, 저장됨)</span></label>
-    <textarea id="allowed"></textarea>
+    <label for="allowed">이번 세션 허용 사이트 <span class="muted" style="font-weight:400">한 줄에 하나 · 저장됨</span></label>
+    <textarea id="allowed" spellcheck="false"></textarea>
     <button class="pri big" id="startBtn" disabled>집중 세션 시작</button>
   </div>
 
-  <div id="running" class="card" style="margin-top:10px" hidden>
-    <div class="center muted" id="runInfo"></div>
+  <div id="running" class="card" hidden>
+    <div class="center muted" id="runInfo" style="font-size:12px"></div>
     <div class="timer" id="timer">--:--</div>
-    <div class="bar"><i id="timeBar"></i></div>
-    <p class="muted center" style="margin:8px 0 0">허용 목록 밖 활동 → 즉시 경고 · 1분마다 건강 -5</p>
-    <button class="big" id="giveUp">세션 포기 (건강 -10)</button>
+    <div class="bar" style="margin:6px 0"><i id="timeBar"></i></div>
+    <p class="muted center" style="margin:4px 0 0;font-size:12px">허용 목록 밖으로 나가면 경고 · 1분마다 건강 -5</p>
+    <div id="giveUpBox">
+      <button class="big" id="giveUp">세션 포기 (건강 -10)</button>
+    </div>
+    <div id="confirmBox" hidden>
+      <p class="center" style="margin:8px 0 0"><b>정말 포기할까요?</b> 나무 건강이 10 깎입니다.</p>
+      <div class="row" style="margin-top:6px"><button style="flex:1" id="keep">계속 집중</button><button style="flex:1" class="err" id="confirmGiveUp">포기</button></div>
+    </div>
   </div>
-
-  <p style="text-align:right;margin:8px 0 0"><a href="#" id="openOpts">설정</a></p>
   <p class="err" id="err"></p>
 <script type="module" src="popup.js"></script></body></html>

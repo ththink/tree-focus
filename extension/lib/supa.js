@@ -19,7 +19,7 @@ async function authCall(path, body) {
     body: JSON.stringify(body),
   });
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(j.error_description || j.msg || j.message || `인증 실패 (${r.status})`);
+  if (!r.ok) throw Object.assign(new Error(j.error_description || j.msg || j.message || `인증 실패 (${r.status})`), { status: r.status });
   return j;
 }
 
@@ -58,7 +58,8 @@ async function token() {
     try {
       auth = await saveAuth(await authCall('token?grant_type=refresh_token', { refresh_token: auth.refresh_token }));
     } catch (e) {
-      await signOut();
+      // 토큰이 무효일 때만 로그아웃. 네트워크 오류(오프라인)면 로그인 유지하고 다음에 재시도
+      if (e.status === 400 || e.status === 401) await signOut();
       return null;
     }
   }

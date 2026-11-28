@@ -2,3 +2,7 @@ __pycache__/
 desktop/build/
 desktop/dist/
 *.spec
+
+# 확장에서 복사되는 공유 파일
+desktop/web/tree.js
+desktop/web/ui.css

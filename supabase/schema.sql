@@ -167,3 +167,42 @@ end $$;
 drop trigger if exists session_end_health on public.focus_state;
 create trigger session_end_health after update on public.focus_state
   for each row execute function public.trg_session_end();
+
+-- =====================================================================
+-- v0.3: 부정 방지 (클라이언트가 보낸 시간·기록을 서버가 검증)
+-- =====================================================================
+-- 세션 시작/종료 시각은 서버가 정함 → ends_at 을 과거로 보내 '완주 +10'을 반복하는 꼼수 차단
+create or replace function public.trg_session_guard() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if new.active and (tg_op = 'INSERT' or not old.active) then
+    new.duration_min := least(240, greatest(5, coalesce(new.duration_min, 25)));
+    new.started_at   := now();
+    new.ends_at      := now() + make_interval(mins => new.duration_min);
+  elsif tg_op = 'UPDATE' and old.active then
+    -- 진행 중인 세션의 목표·시간은 바꿀 수 없음 (종료만 가능)
+    new.goal_id := old.goal_id; new.started_at := old.started_at;
+    new.ends_at := old.ends_at; new.duration_min := old.duration_min;
+  end if;
+  return new;
+end $$;
+drop trigger if exists session_guard on public.focus_state;
+create trigger session_guard before insert or update on public.focus_state
+  for each row execute function public.trg_session_guard();
+
+-- 집중 기록은 '지금 진행 중인 세션의 목표'에 '방금 지난 1~3분'만 허용 (아니면 조용히 무시)
+create or replace function public.trg_minute_guard() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  new.minute := date_trunc('minute', new.minute);
+  if new.minute < now() - interval '3 minutes' or new.minute > now() then return null; end if;
+  if not exists (select 1 from focus_state s where s.user_id = new.user_id and s.goal_id = new.goal_id
+                 and new.minute >= date_trunc('minute', s.started_at) and new.minute < s.ends_at
+                 and (s.active or s.updated_at > now() - interval '3 minutes')) then
+    return null;
+  end if;
+  return new;
+end $$;
+drop trigger if exists minute_guard on public.focus_minutes;
+create trigger minute_guard before insert on public.focus_minutes
+  for each row execute function public.trg_minute_guard();

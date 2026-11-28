@@ -1,6 +1,7 @@
 """Supabase REST 클라이언트 (requests 기반, 확장의 lib/supa.js 와 동일 테이블 사용)."""
 import json
 import os
+import threading
 import time
 
 import requests
@@ -15,6 +16,7 @@ CONFIG_PATH = os.path.join(CONFIG_DIR, "config.json")
 
 class Supa:
     def __init__(self):
+        self.lock = threading.RLock()  # 동기화 스레드와 UI(API) 스레드가 함께 씀
         self.cfg = {}
         if os.path.exists(CONFIG_PATH):
             try:
@@ -46,7 +48,9 @@ class Supa:
                           headers={"apikey": self.cfg["key"]}, timeout=15)
         j = r.json() if r.content else {}
         if not r.ok:
-            raise RuntimeError(j.get("error_description") or j.get("msg") or j.get("message") or f"인증 실패 ({r.status_code})")
+            e = RuntimeError(j.get("error_description") or j.get("msg") or j.get("message") or f"인증 실패 ({r.status_code})")
+            e.status = r.status_code
+            raise e
         if j.get("access_token"):
             self.cfg.update(access_token=j["access_token"], refresh_token=j["refresh_token"],
                             expires_at=time.time() + j.get("expires_in", 3600),
@@ -55,7 +59,13 @@ class Supa:
         return j
 
     def sign_in(self, email, password):
-        self._auth("token?grant_type=password", {"email": email, "password": password})
+        with self.lock:
+            self._auth("token?grant_type=password", {"email": email, "password": password})
+
+    def sign_up(self, email, password):
+        """True = 바로 로그인됨, False = 확인 메일 필요"""
+        with self.lock:
+            return bool(self._auth("signup", {"email": email, "password": password}).get("access_token"))
 
     def sign_out(self):
         for k in ("access_token", "refresh_token", "expires_at", "email"):
@@ -63,11 +73,17 @@ class Supa:
         self.save()
 
     def _token(self):
-        if not self.logged_in:
-            return None
-        if time.time() > self.cfg.get("expires_at", 0) - 60:
-            self._auth("token?grant_type=refresh_token", {"refresh_token": self.cfg["refresh_token"]})
-        return self.cfg["access_token"]
+        with self.lock:
+            if not self.logged_in:
+                return None
+            if time.time() > self.cfg.get("expires_at", 0) - 60:
+                try:
+                    self._auth("token?grant_type=refresh_token", {"refresh_token": self.cfg["refresh_token"]})
+                except RuntimeError as e:
+                    if getattr(e, "status", 0) in (400, 401):  # 토큰 무효 → 로그아웃. 네트워크 오류면 유지
+                        self.sign_out()
+                    raise
+            return self.cfg["access_token"]
 
     # ---------- rest ----------
     def rest(self, path, method="GET", body=None, prefer=None, headers=None):

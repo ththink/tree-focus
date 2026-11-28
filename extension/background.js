@@ -84,17 +84,40 @@ async function checkDistraction() {
   }
 }
 
-// ---------- 집중 1분 기록 ----------
-async function focusTick() {
+// ---------- 집중 1분 기록 (표본 방식) ----------
+// 30초마다 활성 탭을 표본 조사 → 그 1분의 절반 이상이 '업무'면 그 1분을 기록.
+// (예전엔 1분에 한 번, 그 순간만 보고 판단해서 부정확했음)
+const sessionLive = (s) => s.active && (!s.ends_at || Date.now() < Date.parse(s.ends_at));
+async function sampleFocus() {
   const { session } = await getLocal();
-  if (!session.active || (session.ends_at && Date.now() >= Date.parse(session.ends_at))) return;
-  const c = await classifyActiveTab();
-  if (c.kind !== 'work') return;
-  const minute = new Date(Math.floor(Date.now() / 60000) * 60000).toISOString();
-  await safe(() => rest('focus_minutes', {
-    method: 'POST', prefer: 'resolution=ignore-duplicates',
-    body: { minute, goal_id: session.goal_id, source: 'chrome' },
-  }));
+  const key = Math.floor(Date.now() / 60000);
+  const { sample } = await chrome.storage.session.get('sample');
+  let cur = sample && sample.key === key ? sample : { key, work: 0, all: 0, goal_id: session.goal_id };
+  if (sample && sample.key !== key && sample.all && sample.work * 2 >= sample.all && sample.goal_id) {
+    const minute = new Date(sample.key * 60000).toISOString();
+    safe(() => rest('focus_minutes', { method: 'POST', prefer: 'resolution=ignore-duplicates', body: { minute, goal_id: sample.goal_id, source: 'chrome' } }));
+  }
+  if (sessionLive(session)) {
+    const c = await classifyActiveTab();
+    if (c.kind !== 'neutral') { cur.all++; if (c.kind === 'work') cur.work++; }
+    cur.goal_id = session.goal_id;
+  }
+  await chrome.storage.session.set({ sample: cur });
+}
+
+// 아이콘 배지: 세션 중 남은 분
+async function updateBadge() {
+  const { session, goals } = await getLocal();
+  if (sessionLive(session) && session.ends_at) {
+    const left = Math.ceil((Date.parse(session.ends_at) - Date.now()) / 60000);
+    chrome.action.setBadgeBackgroundColor({ color: '#2e7d32' });
+    chrome.action.setBadgeText({ text: String(left) });
+  } else {
+    const g = goals.find((x) => x.id === session.goal_id);
+    const h = g?.health ?? 100;
+    chrome.action.setBadgeBackgroundColor({ color: h < 40 ? '#8d6e63' : '#c9a227' });
+    chrome.action.setBadgeText({ text: h < 70 ? '!' : '' }); // 시든 나무가 있으면 표시
+  }
 }
 
 // ---------- 클라우드 동기화 ----------
@@ -184,7 +207,9 @@ const handlers = {
     const ends_at = new Date(now + duration_min * 60_000).toISOString();
     await pushSession({ active: true, goal_id, started_at: new Date(now).toISOString(), ends_at, duration_min });
     chrome.alarms.create('session-end', { when: Date.parse(ends_at) });
+    await chrome.storage.session.remove('sample');
     checkDistraction();
+    updateBadge();
     return true;
   },
   async stopSession() {
@@ -192,6 +217,7 @@ const handlers = {
     if (!session.active) return true;
     await pushSession({ ...session, active: false });
     chrome.alarms.clear('session-end');
+    updateBadge();
     return true;
   },
   async saveSettings({ settings }) { await pushSettings(settings); return true; },
@@ -246,8 +272,9 @@ chrome.runtime.onInstalled.addListener(async () => {
 chrome.runtime.onStartup.addListener(async () => { await syncBlockRules(); pullCloud(); });
 
 chrome.alarms.onAlarm.addListener(async (a) => {
-  if (a.name === 'tick') { await focusTick(); await pullCloud(); await expirePasses(); }
-  if (a.name === 'recheck') { await expirePasses(); await checkDistraction(); }
+  if (a.name === 'tick') { await pullCloud(); await expirePasses(); }
+  if (a.name === 'recheck') { await sampleFocus(); await expirePasses(); await checkDistraction(); }
+  updateBadge();
   if (a.name.startsWith('pass-expiry:')) await expirePasses();
   if (a.name === 'session-end') await endIfExpired();
 });

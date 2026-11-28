@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><title>집중 경고</title>
+<style>
+ html,body{height:100%;margin:0}
+ body{background:#0f1714;color:#f1f5f2;display:flex;align-items:center;justify-content:center;font:16px/1.6 "Malgun Gothic",system-ui,sans-serif}
+ .box{max-width:560px;padding:32px;text-align:center}
+ h1{font-size:30px;margin:0 0 12px}
+ p{color:#c8d3cc;margin:0 0 10px}
+ b{color:#9be7a6}
+ .pen{margin:18px 0 26px;color:#f2b8a8}
+ button{font:inherit;font-size:15px;border:0;border-radius:10px;padding:12px 18px;margin:6px;cursor:pointer;min-height:44px}
+ .pri{background:#43a047;color:#fff}.sec{background:#2b3a33;color:#dfe7e2}
+ #confirm{margin-top:10px}
+</style></head>
+<body><div class="box">
+  <h1>🌱 집중 세션 중입니다</h1>
+  <p><b id="proc"></b> 은(는) 이번 세션 허용 앱이 아닙니다.</p>
+  <p id="title" style="font-size:14px"></p>
+  <p id="goal"></p>
+  <p class="pen">🥀 이 화면에 머무는 1분마다 나무 건강 -5 · 세션 포기 -10</p>
+  <div id="btns">
+    <button class="pri" id="back">업무로 돌아가기</button>
+    <button class="sec" id="allow">이 앱은 업무용 (허용 목록 추가)</button>
+    <button class="sec" id="giveup">세션 포기</button>
+  </div>
+  <div id="confirm" hidden>
+    <p>정말 포기할까요? 나무 건강이 10 깎입니다.</p>
+    <button class="pri" id="keep">계속 집중</button><button class="sec" id="yes">포기</button>
+  </div>
+</div>
+<script>
+{
+  const $ = (id) => document.getElementById(id);
+  let api;
+  window.refresh = async () => {
+    if (!api) return;
+    const o = await api.overlay_info();
+    $('proc').textContent = o.proc || '이 앱';
+    $('title').textContent = o.title ? `(${o.title.slice(0, 70)})` : '';
+    $('goal').textContent = o.goal ? `🎯 ${o.goal}` : '';
+    $('btns').hidden = false; $('confirm').hidden = true;
+  };
+  $('back').onclick = () => api.overlay_back();
+  $('allow').onclick = () => api.overlay_allow();
+  $('giveup').onclick = () => { $('btns').hidden = true; $('confirm').hidden = false; };
+  $('keep').onclick = () => { $('btns').hidden = false; $('confirm').hidden = true; };
+  $('yes').onclick = () => api.give_up();
+  const start = () => { api = window.pywebview.api; refresh(); setInterval(refresh, 2000); };
+  if (window.pywebview?.api) start(); else window.addEventListener('pywebviewready', start);
+}
+</script></body></html>
