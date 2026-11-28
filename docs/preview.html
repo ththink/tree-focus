@@ -1,0 +1,287 @@
+<title>Focus Tree 미리보기</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Gowun+Dodum&family=Noto+Sans+KR:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE everyday — 습관·성장
+   IDEA 화분 라벨이 붙은 정원 일지: 나무가 주인공, 아래는 오늘의 기록
+   PICTURE 크게 그린 목표 나무 (실제 앱과 같은 렌더러), 건강·시간에 따라 실시간 변화
+   COLOUR 흰 바탕, 잎 초록 #2e7d32 주도, 흙 갈색 보조, 시듦 경고는 누런 녹색/갈색
+   TYPE Gowun Dodum 제목 + Noto Sans KR 본문
+   LAYOUT 노트북: 왼쪽 나무 큰 그림, 오른쪽 컨트롤 / 폰: 제목·나무·컨트롤 순 */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0f1612);--ink:light-dark(#17221b,#e6efe8);--mut:light-dark(#5d6b62,#9db0a4);--line:light-dark(#e2e9e3,#26332b);--leaf:light-dark(#2e7d32,#5fbf64);--soil:light-dark(#efe7e1,#1d1814);--panel:light-dark(#f4f8f4,#16201a);--warn:light-dark(#b23b2e,#f08a7c)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 "Noto Sans KR",system-ui,sans-serif;margin:0;overflow-x:clip}
+.band{padding-block:clamp(20px,3vw,44px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1160px;margin:0 auto}
+h1{font:400 clamp(32px,5vw,48px)/1.05 "Gowun Dodum",serif;letter-spacing:-.02em;margin:0 0 6px}
+h2{font:400 24px/1.2 "Gowun Dodum",serif;margin:0 0 10px}
+.sub{color:var(--mut);margin:0}
+.first{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:28px;margin-top:20px;align-items:start}
+.garden{background:var(--soil);border-radius:18px;padding:16px;position:sticky;top:12px}
+.tree{aspect-ratio:1/1;width:100%;max-width:440px;margin:0 auto}
+.tree svg{width:100%;height:100%;display:block}
+.tag{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;align-items:baseline;margin-top:6px}
+.tag b{font:400 26px/1.1 "Gowun Dodum",serif}
+.tag span{color:var(--mut);white-space:nowrap}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:14px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.lab{display:flex;justify-content:space-between;font-weight:600;margin:4px 0}
+.lab output{font-variant-numeric:tabular-nums;white-space:nowrap}
+input[type=range]{width:100%;accent-color:var(--leaf);height:32px}
+.meter{height:10px;border-radius:5px;background:var(--line);overflow:hidden;margin:4px 0 10px}
+.meter i{display:block;height:100%;transition:width .3s,background .3s}
+button{font:inherit;font-size:15px;min-height:44px;padding:8px 14px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}
+button:hover{border-color:var(--leaf)}
+button:active{transform:translateY(1px)}
+button.pri{background:var(--leaf);border-color:var(--leaf);color:#fff}
+button.bad{color:var(--warn)}
+button:disabled{opacity:.45;cursor:not-allowed}
+.ev{flex:1 1 140px;text-align:left;display:flex;justify-content:space-between;gap:8px}
+.ev em{font-style:normal;font-weight:800;white-space:nowrap}
+.log{list-style:none;margin:8px 0 0;padding:0;font-size:14px;color:var(--mut);max-height:120px;overflow:auto}
+.log li{padding:3px 0;border-top:1px solid var(--line)}
+.durs button{flex:1}.durs button.sel{outline:2px solid var(--leaf);font-weight:700}
+.timer{font:800 44px/1 "Noto Sans KR";font-variant-numeric:tabular-nums;text-align:center;margin:8px 0}
+.states{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.st{border:1px solid var(--line);border-radius:12px;padding:6px;text-align:center;font-size:14px}
+.st svg{width:100%;aspect-ratio:1/1;display:block}
+.gate{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:24px}
+.q{font-size:19px;font-weight:600;margin:6px 0 10px}
+textarea{width:100%;font:inherit;font-size:16px;min-height:84px;padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
+.hint{font-size:14px;color:var(--mut);min-height:22px}
+.note{font-size:14px;color:var(--mut)}
+@media(max-width:760px){.first,.gate{grid-template-columns:minmax(0,1fr)}.garden{position:static}.states{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(prefers-reduced-motion:reduce){.meter i{transition:none}}
+</style>
+<div class="band"><div class="wrap">
+  <h1>Focus Tree 미리보기</h1>
+  <p class="sub">실제 앱과 같은 나무 그리기 코드입니다. 슬라이더와 버튼으로 성장·시듦 규칙을 직접 시험해 보세요.</p>
+
+  <div class="first">
+    <div class="garden">
+      <div class="tree" id="tree" role="img" aria-label="목표 나무"></div>
+      <div class="tag"><b id="stage"></b><span id="hlabel"></span></div>
+      <div class="meter"><i id="hbar"></i></div>
+      <div class="tag" style="margin-top:0"><span id="prog"></span><span id="next"></span></div>
+    </div>
+
+    <div>
+      <div class="panel">
+        <div class="lab"><label for="mins">누적 집중 시간</label><output id="minsOut"></output></div>
+        <input type="range" id="mins" min="0" max="3000" step="10" value="620">
+        <div class="lab"><label for="health">나무 건강</label><output id="healthOut"></output></div>
+        <input type="range" id="health" min="0" max="100" step="1" value="85">
+        <p class="note" style="margin:0">나무 완성 기준 50시간 · 10분마다 1단계 성장</p>
+      </div>
+
+      <div class="panel">
+        <h2>건강 규칙 시험하기</h2>
+        <div class="row">
+          <button class="ev bad" data-d="-5" data-r="이탈 1분">이탈 1분 <em>-5</em></button>
+          <button class="ev bad" data-d="-10" data-r="세션 포기">세션 포기 <em>-10</em></button>
+          <button class="ev" data-d="5" data-m="10" data-r="집중 10분">집중 10분 <em>+5</em></button>
+          <button class="ev" data-d="10" data-r="세션 완주">세션 완주 <em>+10</em></button>
+        </div>
+        <ul class="log" id="log"><li>버튼을 눌러보세요. 병든 상태(40 미만)에서 집중 10분은 +10입니다.</li></ul>
+      </div>
+
+      <div class="panel">
+        <h2>정해진 시간 세션</h2>
+        <div class="row durs" id="durs"></div>
+        <div class="timer" id="timer">25:00</div>
+        <div class="meter"><i id="tbar" style="width:0;background:var(--leaf)"></i></div>
+        <div class="row"><button class="pri" id="tstart" style="flex:1">시작 (미리보기는 60배속)</button><button class="bad" id="tstop">포기</button></div>
+      </div>
+    </div>
+  </div>
+</div></div>
+
+<div class="band" style="background:var(--panel)"><div class="wrap">
+  <h2>건강 상태 4단계</h2>
+  <div class="states" id="states"></div>
+</div></div>
+
+<div class="band"><div class="wrap gate">
+  <div>
+    <h2>차단 사이트 문턱</h2>
+    <p class="note">youtube.com, instagram.com에 들어가려 하면 이 화면이 먼저 뜹니다. 질문마다 5자 이상, 붙여넣기 불가. 10개를 모두 답하면 5·10·15분 중 머물 시간을 고르고, 끝나면 다시 차단됩니다.</p>
+    <p class="note">질문 문구는 설정에서 바꿀 수 있습니다. 고치고 싶은 문항이 있으면 번호로 알려주세요.</p>
+  </div>
+  <div class="panel" style="margin:0">
+    <div class="lab"><span id="qn"></span><span class="note" id="qp"></span></div>
+    <div class="meter"><i id="qbar" style="background:var(--leaf)"></i></div>
+    <div class="q" id="qt"></div>
+    <textarea id="qa" placeholder="직접 입력해 보세요"></textarea>
+    <div class="hint" id="qh"></div>
+    <div class="row" style="justify-content:space-between"><button id="qprev">이전</button><button class="pri" id="qnext">다음</button></div>
+  </div>
+</div></div>
+<script>{
+// 목표 나무 렌더러. 10분 = 1단계. 단계마다 가지/잎이 하나 이상 추가되고 크기도 커집니다.
+// (desktop/tree.py 에 동일 알고리즘 포팅 — 수정 시 함께 수정)
+
+function mulberry32(a) {
+  return function () {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function seedFrom(str) {
+  let h = 2166136261;
+  for (const c of String(str || 'focus')) h = Math.imul(h ^ c.charCodeAt(0), 16777619);
+  return h >>> 0;
+}
+
+function buildTree(seed) {
+  const rnd = mulberry32(seed);
+  const els = [];
+  const queue = [{ x: 100, y: 185, a: -Math.PI / 2, len: 42, d: 0 }];
+  const MAX_D = 6;
+  while (queue.length) {
+    const b = queue.shift();
+    const x2 = b.x + Math.cos(b.a) * b.len;
+    const y2 = b.y + Math.sin(b.a) * b.len;
+    els.push({ t: 'b', x1: b.x, y1: b.y, x2, y2, w: Math.max(0.8, 8 * Math.pow(0.66, b.d)) });
+    if (b.d >= 3) {
+      const n = 2 + (rnd() < 0.4 ? 1 : 0);
+      for (let i = 0; i < n; i++) {
+        const f = 0.5 + rnd() * 0.5;
+        els.push({
+          t: 'l', x: b.x + (x2 - b.x) * f + (rnd() - 0.5) * 6, y: b.y + (y2 - b.y) * f + (rnd() - 0.5) * 6,
+          r: 3 + rnd() * 2.5, rot: Math.floor(rnd() * 180), g: Math.floor(rnd() * 3),
+        });
+      }
+    }
+    if (b.d < MAX_D) {
+      const kids = b.d < 3 && rnd() < 0.3 ? 3 : 2;
+      for (let i = 0; i < kids; i++) {
+        const spread = (0.25 + rnd() * 0.35) * (i - (kids - 1) / 2) * 2 || (rnd() - 0.5) * 0.3;
+        queue.push({ x: x2, y: y2, a: b.a + spread, len: b.len * (0.7 + rnd() * 0.12), d: b.d + 1 });
+      }
+    }
+  }
+  const leaves = els.filter((e) => e.t === 'l');
+  const flowers = [];
+  for (let i = 0; i < leaves.length; i += 4) flowers.push({ t: 'f', x: leaves[i].x, y: leaves[i].y });
+  return els.concat(flowers);
+}
+
+function treeProgress(minutes, targetHours = 50) {
+  const stage = Math.floor((minutes || 0) / 10);
+  const total = Math.max(1, Math.round(targetHours * 6));
+  const p = Math.min(1, stage / total);
+  let name = '씨앗';
+  if (stage >= 1) name = '새싹';
+  if (stage >= 3) name = '묘목';
+  if (p >= 0.15) name = '어린 나무';
+  if (p >= 0.4) name = '나무';
+  if (p >= 0.75) name = '꽃 핀 나무';
+  if (p >= 1) name = '열매 맺은 나무';
+  return { stage, total, p, name, nextIn: 10 - ((minutes || 0) % 10) };
+}
+
+// 건강도 상태: 70↑ 건강 / 40↑ 시듦 / 15↑ 병듦 / 그 아래 고사 위기
+function treeHealth(health = 100) {
+  const h = Math.max(0, Math.min(100, health ?? 100));
+  if (h >= 70) return { h, key: 'ok', name: '건강', leaf: ['#4caf50', '#66bb6a', '#2e7d32'], sprout: '#8bc34a', stem: '#7cb342', bark: '#6d4c41' };
+  if (h >= 40) return { h, key: 'wilt', name: '시듦', leaf: ['#c0ca33', '#cddc39', '#9e9d24'], sprout: '#c0ca33', stem: '#9e9d24', bark: '#6d4c41' };
+  if (h >= 15) return { h, key: 'sick', name: '병듦', leaf: ['#a1887f', '#8d6e63', '#bcaaa4'], sprout: '#a1887f', stem: '#8d6e63', bark: '#5d4037' };
+  return { h, key: 'dying', name: '고사 위기', leaf: ['#795548', '#6d4c41', '#8d6e63'], sprout: '#795548', stem: '#757575', bark: '#757575' };
+}
+// 잎 j 가 붙어 있는지 (병들수록 잎이 떨어짐)
+function leafKept(j, health) {
+  const keep = health >= 40 ? 100 : health * 2;
+  return ((j * 2654435761) >>> 0) % 100 < keep;
+}
+
+function renderTreeSVG(minutes, targetHours = 50, seed = 1, health = 100) {
+  const { stage, total, p } = treeProgress(minutes, targetHours);
+  const hs = treeHealth(health);
+  const LEAF = hs.leaf;
+  const parts = [];
+  parts.push('<ellipse cx="100" cy="188" rx="70" ry="9" fill="#8d6e63" opacity=".35"/>');
+  // 떨어진 잎
+  if (stage >= 3 && hs.h < 70) {
+    const n = Math.min(12, Math.floor((100 - hs.h) / 6));
+    for (let i = 0; i < n; i++) {
+      const x = 45 + ((i * 37) % 110), y = 184 + ((i * 13) % 7);
+      parts.push(`<ellipse cx="${x}" cy="${y}" rx="3.5" ry="1.6" fill="${LEAF[i % 3]}" transform="rotate(${(i * 47) % 180} ${x} ${y})"/>`);
+    }
+  }
+  if (stage === 0) {
+    parts.push('<ellipse cx="100" cy="184" rx="6" ry="4" fill="#795548"/>');
+  } else if (stage < 3) {
+    const h = 8 + stage * 6;
+    parts.push(`<path d="M100 186 Q101 ${186 - h / 2} 100 ${186 - h}" stroke="${hs.stem}" stroke-width="2.5" fill="none" stroke-linecap="round"/>`);
+    const droop = hs.h >= 70 ? 25 : hs.h >= 40 ? 50 : 75;
+    parts.push(`<ellipse cx="94" cy="${186 - h}" rx="6" ry="3" fill="${hs.sprout}" transform="rotate(${-droop} 94 ${186 - h})"/>`);
+    if (hs.h >= 15) parts.push(`<ellipse cx="106" cy="${186 - h}" rx="6" ry="3" fill="${hs.sprout}" transform="rotate(${droop} 106 ${186 - h})"/>`);
+  } else {
+    const els = buildTree(seed);
+    const k = Math.max(1, Math.ceil(((stage - 2) / Math.max(1, total - 2)) * els.length));
+    const s = 0.35 + 0.65 * p;
+    const g = [];
+    let j = -1;
+    for (const e of els.slice(0, Math.min(k, els.length))) {
+      if (e.t === 'b')
+        g.push(`<line x1="${e.x1.toFixed(1)}" y1="${e.y1.toFixed(1)}" x2="${e.x2.toFixed(1)}" y2="${e.y2.toFixed(1)}" stroke="${hs.bark}" stroke-width="${e.w.toFixed(2)}" stroke-linecap="round"/>`);
+      else if (e.t === 'l') {
+        j++;
+        if (!leafKept(j, hs.h)) continue;
+        g.push(`<ellipse cx="${e.x.toFixed(1)}" cy="${e.y.toFixed(1)}" rx="${e.r.toFixed(1)}" ry="${(e.r * 0.55).toFixed(1)}" fill="${LEAF[e.g]}" transform="rotate(${e.rot} ${e.x.toFixed(1)} ${e.y.toFixed(1)})"/>`);
+        if (hs.h < 40 && j % 3 === 0) g.push(`<circle cx="${e.x.toFixed(1)}" cy="${e.y.toFixed(1)}" r="1.2" fill="#3e2723"/>`);
+      } else if (hs.h >= 70)
+        g.push(`<circle cx="${e.x.toFixed(1)}" cy="${e.y.toFixed(1)}" r="${p >= 1 ? 3.2 : 2.6}" fill="${p >= 1 ? '#e53935' : '#f48fb1'}"/>`);
+    }
+    parts.push(`<g transform="translate(100 186) scale(${s.toFixed(3)}) translate(-100 -186)">${g.join('')}</g>`);
+  }
+  return `<svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="목표 나무">${parts.join('')}</svg>`;
+}
+const QUESTIONS=['지금 이 사이트에 들어가려는 이유는 무엇인가요?','들어가서 구체적으로 무엇을 하려고 하나요?','그 일은 지금 내 목표와 어떤 관련이 있나요?','지금 꼭 해야 하나요, 아니면 나중에 해도 되나요?','들어가기 직전, 내 기분(지루함·피곤·불안 등)은 어떤가요?','이 사이트 대신 할 수 있는 더 나은 행동은 무엇인가요?','몇 분 안에 무엇을 끝내고 나올 건가요?','목적을 달성했다는 기준은 무엇인가요?','지난번 이 사이트에서 계획보다 오래 머문 적이 있나요? 이번엔 어떻게 막을 건가요?','나온 직후 바로 할 업무는 무엇인가요?'];
+const $=id=>document.getElementById(id);
+const SEED=seedFrom('정보처리기사 합격');
+const fmt=m=>m>=60?`${Math.floor(m/60)}시간 ${m%60}분`:`${m}분`;
+function render(){
+  const m=+$('mins').value,h=+$('health').value,pr=treeProgress(m,50),hs=treeHealth(h);
+  $('tree').innerHTML=renderTreeSVG(m,50,SEED,h);
+  $('minsOut').textContent=fmt(m);$('healthOut').textContent=`${h} / 100`;
+  $('stage').textContent=`${pr.name} Lv.${pr.stage}`;
+  $('hlabel').textContent=`${hs.name} · 건강 ${h}`;
+  $('hbar').style.width=h+'%';$('hbar').style.background=hs.leaf[0];
+  $('prog').textContent=`목표 진행률 ${(pr.p*100).toFixed(1)}%`;
+  $('next').textContent=`다음 성장까지 ${pr.nextIn}분`;
+}
+$('mins').oninput=render;$('health').oninput=render;
+const log=t=>{const li=document.createElement('li');li.textContent=t;$('log').prepend(li);};
+document.querySelectorAll('.ev').forEach(b=>b.onclick=()=>{
+  const h0=+$('health').value;let d=+b.dataset.d;
+  if(b.dataset.m){d=h0<40?10:5;$('mins').value=Math.min(3000,+$('mins').value+10);}
+  const h1=Math.max(0,Math.min(100,h0+d));$('health').value=h1;
+  log(`${b.dataset.r}: ${d>0?'+':''}${d} → 건강 ${h1} (${treeHealth(h1).name})`);render();
+});
+// states strip
+$('states').innerHTML=[[90,'건강','70 이상'],[55,'시듦','40~69'],[27,'병듦','15~39'],[7,'고사 위기','15 미만']].map(([h,n,r])=>`<div class="st">${renderTreeSVG(1500,50,SEED,h)}<b>${n}</b><br><span class="note">${r}</span></div>`).join('');
+// timer (60x speed)
+let dur=25,left=0,tid=null;
+$('durs').innerHTML=[25,50,90].map(m=>`<button data-m="${m}" class="${m===25?'sel':''}">${m}분</button>`).join('');
+$('durs').querySelectorAll('button').forEach(b=>b.onclick=()=>{if(tid)return;dur=+b.dataset.m;$('durs').querySelectorAll('button').forEach(x=>x.classList.toggle('sel',x===b));showT(dur*60);});
+function showT(s){$('timer').textContent=`${String(Math.floor(s/60)).padStart(2,'0')}:${String(s%60).padStart(2,'0')}`;$('tbar').style.width=`${(1-s/(dur*60))*100}%`;}
+function stopT(){clearInterval(tid);tid=null;$('tstart').disabled=false;}
+$('tstart').onclick=()=>{left=dur*60;$('tstart').disabled=true;let tick=0;tid=setInterval(()=>{left-=60;tick++;showT(Math.max(0,left));
+  if(tick%10===0){const h=+$('health').value;const d=h<40?10:5;$('health').value=Math.min(100,h+d);$('mins').value=Math.min(3000,+$('mins').value+10);log(`집중 10분: +${d}`);render();}
+  if(left<=0){stopT();const h=Math.min(100,+$('health').value+10);$('health').value=h;log(`세션 완주(${dur}분): +10 → 건강 ${h}`);render();}},1000);};
+$('tstop').onclick=()=>{if(!tid)return;stopT();const h=Math.max(0,+$('health').value-10);$('health').value=h;log(`세션 포기: -10 → 건강 ${h}`);showT(dur*60);render();};
+// gate
+let qi=0;const ans=Array(10).fill('');
+function showQ(){$('qn').textContent=`${qi+1} / 10`;$('qp').textContent=qi===9?'마지막 질문':'';$('qbar').style.width=`${qi*10}%`;$('qt').textContent=QUESTIONS[qi];$('qa').value=ans[qi];$('qprev').disabled=qi===0;$('qnext').textContent=qi===9?'완료':'다음';valQ();}
+function valQ(){const n=$('qa').value.trim().length;$('qnext').disabled=n<5;$('qh').textContent=n<5?`최소 5자 (${n}/5)`:'';}
+$('qa').oninput=valQ;$('qa').onpaste=e=>e.preventDefault();
+$('qprev').onclick=()=>{ans[qi]=$('qa').value;qi--;showQ();};
+$('qnext').onclick=()=>{ans[qi]=$('qa').value;if(qi<9){qi++;showQ();}else{$('qt').textContent='완료! 실제 앱에서는 여기서 5·10·15분 중 머물 시간을 고릅니다.';$('qa').hidden=true;$('qnext').disabled=true;$('qh').textContent='';$('qbar').style.width='100%';}};
+render();showQ();
+}</script>
